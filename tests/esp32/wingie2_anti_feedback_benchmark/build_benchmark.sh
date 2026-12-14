@@ -24,7 +24,7 @@ cp "$ROOT/tests/esp32/wingie2_anti_feedback_benchmark/benchmark.cpp" \
 touch "$SKETCH/sketch.ino"
 
 arduino-cli compile --fqbn esp32:esp32:esp32 \
-  --build-property "compiler.cpp.extra_flags=-I$FAUST_ROOT/include" \
+  --build-property "compiler.cpp.extra_flags=-I$FAUST_ROOT/include -mtext-section-literals" \
   --output-dir "$OUT/build" "$SKETCH"
 
 echo "$OUT/build/sketch.ino.bin"

@@ -11,7 +11,7 @@
 namespace {
 
 constexpr int kSampleRate = 44100;
-constexpr int kBlockSize = 32;
+constexpr int kBlockSize = 64;
 constexpr uint32_t kWarmupBlocks = 10000;
 constexpr uint32_t kMeasuredBlocks = 100000;
 constexpr uint16_t kHistogramBins = 8192;
@@ -67,8 +67,8 @@ void setCaveFrequency(int channel, int index, float frequency) {
 }
 
 void configureCommon() {
-  setRequired("mode0", 3.0f);
-  setRequired("mode1", 3.0f);
+  setRequired("mode0", 1.0f);
+  setRequired("mode1", 1.0f);
   setRequired("/Wingie/left/decay", 10.0f);
   setRequired("/Wingie/right/decay", 10.0f);
   setRequired("volume0", 1.0f);

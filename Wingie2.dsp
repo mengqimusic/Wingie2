@@ -28,7 +28,7 @@ amp_follower_decay = 0.025;
 resonator_input_gain = hslider("resonator_input_gain", 0.5, 0, 1, 0.01) : ba.lin2LogGain;
 pre_clip_gain = hslider("pre_clip_gain", 0.5, 0, 1, 0.01) : ba.lin2LogGain;
 post_clip_gain = hslider("post_clip_gain", 0.5, 0, 1, 0.01) : ba.lin2LogGain;
-env_mode_change_decay = hslider("env_mode_change_decay", 0.05, 0, 1, 0.01);
+env_mode_change_decay = hslider("../../env_mode_change_decay", 0.05, 0, 1, 0.01);
 //hp_cutoff = hslider("hp_cutoff", 85, 35, 500, 0.1);
 //---- alternate tuning support -----
 use_alt_tuning = button("../../use_alt_tuning");
@@ -112,7 +112,13 @@ mode0 = hslider("mode0", 0, 0, 1, 1);
 mode1 = hslider("mode1", 0, 0, 1, 1);
 
 env_mode_change(t) = 1 - en.ar(0.002, env_mode_change_decay, t);
-env_mute(t) = 1 - en.asr(0.25, 1., 0.25, t);
+// 有界线性斜坡替代 en.asr，避免 mute==0 时 32 位释放计数器约 13.53h 后溢出；
+// 保持 0.25s 线性淡入淡出，且静音状态严格钳位在 [0, 1]（零非规格化数）。
+env_mute(t) = 1 - (ramp ~ _)
+with {
+    delta = select2(t > 0, -1.0 / (0.25 * ma.SR), 1.0 / (0.25 * ma.SR));
+    ramp(prev) = max(0.0, min(1.0, prev + delta));
+};
 
 req(n) = 62, 115, 218, 411, 777, 1500, 2800, 5200, 11000 : ba.selectn(nHarmonics, n);
 cave(n) = par(i, nHarmonics, vslider("cave_freq_%i", req(i), 50, 16000, 1)) : ba.selectn(nHarmonics, n);
