@@ -120,11 +120,12 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               assert(snapshot().packageReady, "latest package did not load");
               assert(element("#wpt-latest-version").textContent === "v9.9.9-test", "latest version label is wrong: " + element("#wpt-latest-version").textContent);
               assert(!element("#wpt-flash").disabled, "flash button should be enabled before connecting");
-              assert(element("#wpt-connect").textContent === "连接 Wingie2", "default language is not Chinese");
+              assert(element("#wpt-flash").textContent === "刷入最新固件并连接", "primary flash button copy is wrong: " + element("#wpt-flash").textContent);
+              assert(element("#wpt-connect").textContent === "仅连接（复测）", "default language connect button is wrong: " + element("#wpt-connect").textContent);
               assert(element("#wpt-disconnect").hidden, "disconnect should be hidden before connect");
               assert(snapshot().deviceVersion === null, "device version should be unknown before connect");
-              assert(element("#wpt-version-status").textContent.includes("无最新固件包可对比") === false, "unexpected version status");
-              assert(element("#wpt-version-status").textContent.includes("设备未识别版本") || element("#wpt-version-status").textContent.includes("可更新"), "pre-connect version status is wrong: " + element("#wpt-version-status").textContent);
+              assert(element("#wpt-device-status").textContent === "未连接", "pre-connect device status is wrong: " + element("#wpt-device-status").textContent);
+              assert(element("#wpt-package-status").textContent.includes("SHA-256"), "package verification status missing: " + element("#wpt-package-status").textContent);
               return "PASS";
             })()
             """
@@ -139,8 +140,8 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
               assert(snapshot().deviceVersion === "v1.2.3", "device version not read: " + snapshot().deviceVersion);
-              assert(element("#wpt-device-version").textContent === "v1.2.3", "device version label is wrong");
-              assert(element("#wpt-version-status").textContent.includes("可更新"), "updatable status missing: " + element("#wpt-version-status").textContent);
+              assert(snapshot().monitorActive === true, "control monitor should auto-enable on connect");
+              assert(element("#wpt-device-status").textContent.includes("v1.2.3") && element("#wpt-device-status").textContent.includes("可更新"), "updatable status missing: " + element("#wpt-device-status").textContent);
               assert(!element("#wpt-flash").disabled, "flash must stay enabled while connected (it auto-disconnects)");
               assert(element("#wpt-midi-start").disabled === false, "MIDI start should be enabled while connected");
               assert(mock.writes.some((request) => request.op === "hello"), "no hello request");
@@ -163,13 +164,13 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.setDeviceVersion("v9.9.9-test");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              assert(element("#wpt-version-status").textContent.includes("已是最新"), "up-to-date status missing: " + element("#wpt-version-status").textContent);
+              assert(element("#wpt-device-status").textContent.includes("已是最新"), "up-to-date status missing: " + element("#wpt-device-status").textContent);
               element("#wpt-disconnect").click();
               await waitFor(() => !snapshot().connected && snapshot().portReleased, "disconnect");
               mock.setDeviceVersion("v10.0.0");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "reconnect");
-              assert(element("#wpt-version-status").textContent.includes("更新"), "newer-than-latest status missing: " + element("#wpt-version-status").textContent);
+              assert(element("#wpt-device-status").textContent.includes("比最新包"), "newer-than-latest status missing: " + element("#wpt-device-status").textContent);
               return "PASS";
             })()
             """
@@ -271,8 +272,8 @@ class WingieProdTestBrowserTest(unittest.TestCase):
             (async () => {
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              page().setMonitor(true);
-              await waitFor(() => snapshot().monitorActive, "monitor enable");
+              await waitFor(() => snapshot().monitorActive, "monitor auto-enabled");
+              assert(element("#wpt-monitor-toggle").checked, "monitor toggle should be checked automatically");
               assert(element("#wpt-counts-reset").disabled === false, "reset should be enabled while monitoring");
               assert(!element("#wpt-counts-finish"), "finish check button must be removed");
               assert(document.querySelectorAll(".wpt-cell[data-state='fail']").length === 34, "all cells should start red before counts");
@@ -317,17 +318,17 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.swallowNext("hello", 1);
               element("#wpt-flash").click();
               await waitFor(() => !snapshot().busy && snapshot().connected && mock.snapshot().esptoolLog.length >= 5, "flash completion and auto-reconnect", 8000);
-              assert(confirmation.includes("v9.9.9-test") && confirmation.includes("保留"), "confirm message is wrong: " + confirmation);
+              assert(confirmation === "", "regular flash should not prompt confirm: " + confirmation);
               assert(mock.snapshot().requestPortCount === 1, "connected flash + auto-reconnect must reuse port without reprompting: " + mock.snapshot().requestPortCount);
               assert(mock.snapshot().esptoolLog.some((entry) => entry.type === "main"), "no ROM handshake");
               const writes = mock.snapshot().esptoolLog.filter((entry) => entry.type === "write");
               assert(writes.length === 4, "expected four image writes, got " + writes.length);
               assert(writes.every((entry) => entry.flashMode === "dio" && entry.flashFreq === "80m" && entry.flashSize === "4MB" && entry.eraseAll === false && entry.compress === true), "unsafe flash options");
               assert(writes.map((entry) => entry.address).join(",") === "4096,32768,57344,65536", "wrong flash addresses");
-              assert(element("#wpt-flash-status").textContent.includes("完成"), "flash status not complete");
               assert(snapshot().connected, "page did not auto-reconnect after flashing");
+              assert(snapshot().monitorActive, "monitor did not auto-enable after flashing");
               assert(snapshot().deviceVersion === "v9.9.9-test", "auto-reconnected version not refreshed: " + snapshot().deviceVersion);
-              assert(element("#wpt-version-status").textContent.includes("已是最新"), "version status not updated to latest: " + element("#wpt-version-status").textContent);
+              assert(element("#wpt-device-status").textContent.includes("已是最新"), "version status not updated to latest: " + element("#wpt-device-status").textContent);
               assert(element("#wpt-disconnect").hidden === false, "disconnect button should be visible after auto-reconnect");
               await waitFor(() => mock.writes.some((request) => request.op === "get_controls"), "post-flash polling did not resume");
               return "PASS";
@@ -387,11 +388,11 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.setLegacyFirmware(true);
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              assert(element("#wpt-device-version").textContent.includes("未知"), "legacy firmware version should be unknown: " + element("#wpt-device-version").textContent);
-              assert(element("#wpt-version-status").textContent.includes("固件过旧"), "old firmware status missing: " + element("#wpt-version-status").textContent);
-              await waitFor(() => element("#wpt-serial-status").textContent.includes("固件过旧"), "get_controls unknown_operation warning");
+              assert(element("#wpt-device-status").textContent.includes("未知"), "legacy firmware version should be unknown: " + element("#wpt-device-status").textContent);
+              await waitFor(() => element("#wpt-device-status").textContent.includes("固件过旧") && element("#wpt-monitor-toggle").disabled, "get_controls unknown_operation warning");
               assert(element("#wpt-midi-start").disabled, "MIDI test must be disabled on old firmware");
               assert(element("#wpt-monitor-toggle").disabled, "monitor must be disabled on old firmware");
+              assert(!snapshot().monitorActive, "monitor must auto-disable on old firmware");
               mock.setLegacyFirmware(false);
               element("#wpt-disconnect").click();
               await waitFor(() => !snapshot().connected && snapshot().portReleased, "disconnect");
@@ -419,7 +420,7 @@ class WingieProdTestBrowserTest(unittest.TestCase):
                       mock.esptoolLog.length = 0;
                       element("#wpt-flash").click();
                       await waitFor(() => !snapshot().busy, "flash finished for {scenario}", 5000);
-                      const statusText = element("#wpt-flash-status").textContent;
+                      const statusText = element("#wpt-device-status").textContent;
                       const alertText = element("#wpt-alert").textContent;
                       assert(
                         statusText.includes("{expected_status}") && alertText.includes("{expected_alert}"),
@@ -484,11 +485,12 @@ class WingieProdTestBrowserTest(unittest.TestCase):
             WAIT_JS + """
             (async () => {
               element("#wpt-language").click();
-              assert(element("#wpt-connect").textContent === "Connect Wingie2", "English connect label missing");
-              assert(document.body.innerText.includes("Install latest firmware"), "English flash heading missing");
+              assert(element("#wpt-flash").textContent === "Install latest & connect", "English flash label missing: " + element("#wpt-flash").textContent);
+              assert(element("#wpt-connect").textContent === "Connect only (retest)", "English connect label missing: " + element("#wpt-connect").textContent);
+              assert(document.body.innerText.includes("Flash & connect"), "English section 1 heading missing");
               assert(document.body.innerText.includes("MIDI input test"), "English MIDI heading missing");
               assert(document.body.innerText.includes("Control monitor"), "English control heading missing");
-              assert(!document.body.innerText.includes("一键刷入最新固件"), "Chinese leaked after toggle");
+              assert(!document.body.innerText.includes("刷入最新固件"), "Chinese leaked after toggle");
               localStorage.removeItem("wg-lang");
               localStorage.removeItem("wpt-lang");
               return "PASS";

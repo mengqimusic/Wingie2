@@ -66,10 +66,17 @@ class WingieProdTestHtmlTest(unittest.TestCase):
     def test_bilingual_copy_is_complete(self):
         for chinese, english in self.parser.i18n_pairs:
             self.assertTrue(chinese and english, f"i18n pair incomplete: {chinese!r} / {english!r}")
-        for fragment in ("串口与固件版本", "一键刷入最新固件", "MIDI 输入检测", "控件监视", "清零计数"):
+        for fragment in ("1 · 刷机与连接", "刷入最新固件并连接", "仅连接（复测）", "2 · MIDI 输入检测", "3 · 控件监视", "4 · 音频 arp 音源（声卡）", "清零计数"):
             self.assertIn(fragment, self.source)
-        for fragment in ("Serial &amp; firmware version", "Install latest firmware", "MIDI input test", "Control monitor", "Reset counts"):
+        for fragment in ("1 · Flash &amp; connect", "Install latest &amp; connect", "Connect only (retest)", "2 · MIDI input test", "3 · Control monitor", "4 · Audio arp source (sound card)", "Reset counts"):
             self.assertIn(fragment, self.source)
+        # 原 1/2 区已合并为 1 区（全页 4 区），主按钮在左、日志框常驻展开、去重冗余状态节点
+        self.assertEqual(self.source.count('<section class="wpt-section">'), 4)
+        self.assertLess(self.source.index('id="wpt-flash"'), self.source.index('id="wpt-connect"'))
+        self.assertIn('<div id="wpt-log" class="wpt-log"></div>', self.source)
+        self.assertNotIn("<details", self.source)
+        for removed_id in ("wpt-page-status", "wpt-serial-status", "wpt-flash-status", "wpt-version-status", "wpt-device-version", "wpt-progress-label"):
+            self.assertNotIn(removed_id, self.source)
 
     def test_serial_protocol_matches_firmware(self):
         self.assertIn('"get_controls"', self.protocol_source)
@@ -139,7 +146,7 @@ class WingieProdTestHtmlTest(unittest.TestCase):
         self.assertNotIn("checkFinished", self.source)
         self.assertNotIn("wpt-counts-result", self.source)
         self.assertIn('cell.dataset.state = count >= 1 ? "pass" : "fail"', self.source)
-        self.assertIn("格子全部为红", self.source)
+        self.assertIn("连接后自动开启监视", self.source)
         self.assertIn("实时变绿", self.source)
 
     def test_midi_test_threshold(self):
@@ -251,7 +258,7 @@ class WingieProdTestHtmlTest(unittest.TestCase):
               const mock = env.window.__WINGIE_PROD_MOCK__;
               await waitFor(() => page.snapshot().packageReady, "packageReady");
               await page.flash();
-              const statusText = env.document.querySelector("#wpt-flash-status").textContent;
+              const statusText = env.document.querySelector("#wpt-device-status").textContent;
               const alertText = env.document.querySelector("#wpt-alert").textContent;
               assert(statusText.includes("刷机失败"), `${scenario}: bad status ${statusText}`);
               assert(alertText.includes(expectedAlert), `${scenario}: bad alert ${alertText}`);
@@ -270,7 +277,7 @@ class WingieProdTestHtmlTest(unittest.TestCase):
         """)
 
     def test_runtime_disconnect_clears_state_and_midi_send_requires_connection(self):
-        # B-25 + B-47: 断连清空设备级状态杜绝换机假通过；未连接禁用发送按钮；初始 progressLabel 非空；语言键统一 wg-lang
+        # B-25 + B-47: 断连清空设备级状态杜绝换机假通过；未连接禁用发送按钮；连接后自动开启控件监视；语言键统一 wg-lang
         self._run_node("""
           const env = loadPageInNode({
             htmlPath: HTML_PATH,
@@ -282,7 +289,8 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             const page = env.window.__WINGIE_PROD_PAGE__;
             const mock = env.window.__WINGIE_PROD_MOCK__;
             await waitFor(() => page.snapshot().packageReady, "packageReady");
-            assert.strictEqual(env.document.querySelector("#wpt-progress-label").textContent, "待机");
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").textContent, "未连接");
+            assert(env.document.querySelector("#wpt-package-status").textContent.includes("SHA-256"));
 
             // 未连接时加载 MIDI 设备，发送按钮仍必须禁用且 sendMidi 不应卡死
             await page.loadMidi();
@@ -303,11 +311,13 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert.strictEqual(addedStateListeners[0], addedStateListeners[1]);
             assert.strictEqual(removedStateListeners[1], addedStateListeners[0]);
 
-            // 连接 A 机并写入控件计数与 MIDI 测试态
+            // 连接 A 机：必须自动开启控件监视，无需手动勾选，直接写入计数即实时变绿
             mock.setDeviceVersion("v1.2.3");
             await page.connect();
             assert.strictEqual(env.document.querySelector("#wpt-midi-send").disabled, false);
-            page.setMonitor(true);
+            assert.strictEqual(page.snapshot().monitorActive, true, "monitor must auto-enable on connect");
+            assert.strictEqual(env.document.querySelector("#wpt-monitor-toggle").checked, true);
+            assert.strictEqual(env.document.querySelector("#wpt-counts-reset").disabled, false);
             mock.setCounts({key: {left: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, pot: [1, 0, 0]});
             mock.setMidi({midiRx: 5, note: {left: 64, right: 67}});
             await page.pollTick();
@@ -327,15 +337,51 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert.strictEqual(snap.midiTestPassed, false);
             assert.strictEqual(snap.midiSendActive, false);
             assert.strictEqual(env.document.querySelector("#wpt-monitor-toggle").checked, false);
-            assert.strictEqual(env.document.querySelector("#wpt-device-version").textContent, "—");
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").textContent, "未连接");
             assert.strictEqual(env.document.querySelector('[data-control="key:0:0"]').dataset.state, "fail");
             assert.strictEqual(env.document.querySelector('[data-control="key:0:0"] .wpt-cell-count').textContent, "0");
             assert.strictEqual(env.document.querySelector("#wpt-midi-send").disabled, true);
 
-            // 切换语言写 wg-lang 并清旧 wpt-lang
+            // 旧固件不支持 get_controls 时必须自动关闭自动开启的控件监视并禁用清零
+            mock.setLegacyFirmware(true);
+            await page.connect();
+            assert.strictEqual(page.snapshot().monitorActive, true);
+            await page.pollTick();
+            assert.strictEqual(page.snapshot().monitorActive, false, "legacy firmware must disable auto-enabled monitor");
+            assert.strictEqual(env.document.querySelector("#wpt-monitor-toggle").checked, false);
+            assert.strictEqual(env.document.querySelector("#wpt-monitor-toggle").disabled, true);
+            assert.strictEqual(env.document.querySelector("#wpt-counts-reset").disabled, true);
+            assert.strictEqual(env.document.querySelector("#wpt-counts-status").textContent, "");
+            mock.setLegacyFirmware(false);
+            await page.disconnect();
+
+            // P1-1 回归：连接态且全部动态状态胶囊与结果文本有值时切换英文，必须全量翻英文无中文残留
+            await page.connect();
+            await page.loadMidi();
+            await page.sendMidi();
+            await page.pollTick();
+            page.startMidiTest();
+            await page.loadAudio();
+            await page.startArp();
             env.document.querySelector("#wpt-language").click();
             assert.strictEqual(env.localStorage.getItem("wg-lang"), "en");
             assert.strictEqual(env.localStorage.getItem("wpt-lang"), null);
+            for (const selector of [
+              "#wpt-device-status",
+              "#wpt-package-status",
+              "#wpt-counts-status",
+              "#wpt-midi-send-status",
+              "#wpt-midi-send-result",
+              "#wpt-midi-status",
+              "#wpt-audio-status"
+            ]) {
+              const text = env.document.querySelector(selector).textContent;
+              assert(text.length > 0, `${selector} unexpectedly empty in English mode`);
+              assert(!/[一-龥]/.test(text), `${selector} leaked Chinese after language switch: ${text}`);
+            }
+            await page.stopArp();
+            await page.disconnect();
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").textContent, "Not connected");
           } finally {
             env.cleanup();
           }
@@ -358,15 +404,15 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             for (const [ver, expectedSubstring] of [
               ["v9.9.9-test", "已是最新"],
               [" v9.9.9-test ", "已是最新"],
-              ["v9.9.9", "更新"],
-              ["v10", "更新"],
+              ["v9.9.9", "比最新包"],
+              ["v10", "比最新包"],
               ["v9.9.9-rc1", "可更新"],
               ["v4", "可更新"],
               ["dev", "可更新"]
             ]) {
               mock.setDeviceVersion(ver);
               await page.connect();
-              const status = env.document.querySelector("#wpt-version-status").textContent;
+              const status = env.document.querySelector("#wpt-device-status").textContent;
               assert(status.includes(expectedSubstring), `${ver} vs v9.9.9-test -> expected "${expectedSubstring}", got "${status}"`);
               await page.disconnect();
             }
@@ -420,11 +466,12 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             env.document.querySelector("#wpt-disconnect").click();
             env.document.querySelector("#wpt-flash").click();
             await waitFor(() => !page.snapshot().busy && page.snapshot().connected && mock.snapshot().esptoolLog.filter((e) => e.type === "write").length === 4, "flash and auto-reconnect after immediate disconnect", 6000);
-            const statusText = env.document.querySelector("#wpt-flash-status").textContent;
+            const statusText = env.document.querySelector("#wpt-device-status").textContent;
             const alertText = env.document.querySelector("#wpt-alert").textContent;
-            assert(statusText.includes("刷机完成"), `expected flash success, got status=${statusText}, alert=${alertText}`);
+            assert(statusText.includes("已是最新"), `expected up-to-date status, got status=${statusText}, alert=${alertText}`);
             assert(alertText.includes("刷机完成") && alertText.includes("自动连接"), `disconnect handler clobbered flash alert: ${alertText}`);
             assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
+            assert.strictEqual(page.snapshot().monitorActive, true);
             assert.strictEqual(mock.snapshot().transportOpen, false);
             await page.disconnect();
 
@@ -458,7 +505,7 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             mock.esptoolLog.length = 0;
             await page.flash();
             assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
-            assert(env.document.querySelector("#wpt-flash-status").textContent.includes("刷机完成"));
+            assert(env.document.querySelector("#wpt-device-status").textContent.includes("已是最新"));
             assert.strictEqual(page.snapshot().connected, true);
             await page.disconnect();
           } finally {
@@ -513,37 +560,89 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             const mock = env.window.__WINGIE_PROD_MOCK__;
             await waitFor(() => page.snapshot().packageReady, "packageReady");
 
-            // 场景 A：已连接旧版 -> 一键刷机 -> 零额外 requestPort + 自动重连并变绿
+            // 场景 A：已连接旧版 -> 一键刷机（常规刷机不弹 confirm）-> 零额外 requestPort + 自动重连并自动开监视
+            let confirmCalls = [];
+            env.window.confirm = (msg) => { confirmCalls.push(msg); return false; };
             mock.resetRequestPortCount();
             mock.setDeviceVersion("v4.20");
             await page.connect();
             assert.strictEqual(mock.snapshot().requestPortCount, 1);
-            assert(env.document.querySelector("#wpt-version-status").textContent.includes("可更新"));
+            assert(env.document.querySelector("#wpt-device-status").textContent.includes("可更新"));
 
             mock.esptoolLog.length = 0;
             mock.swallowNext("hello", 1);
             await page.flash();
+            assert.strictEqual(confirmCalls.length, 0, "regular flash to latest must not trigger confirm dialog");
             assert.strictEqual(mock.snapshot().requestPortCount, 1, "connected flash + auto-reconnect must not re-open serial picker");
             assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
             assert.strictEqual(page.snapshot().connected, true, "did not auto-reconnect after flash");
+            assert.strictEqual(page.snapshot().monitorActive, true, "monitor must auto-enable after post-flash reconnect");
             assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
-            assert(env.document.querySelector("#wpt-version-status").textContent.includes("已是最新"));
-            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
-            assert.strictEqual(env.document.querySelector("#wpt-serial-status").dataset.state, "ready");
+            assert(env.document.querySelector("#wpt-device-status").textContent.includes("已是最新"));
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").dataset.state, "pass");
+
+            // 已连接同版本重刷：不弹 confirm、零额外 requestPort，直接复用原串口刷完并自动重连
+            mock.esptoolLog.length = 0;
+            await page.flash();
+            assert.strictEqual(confirmCalls.length, 0, "same-version flash must not trigger confirm dialog");
+            assert.strictEqual(mock.snapshot().requestPortCount, 1, "same-version connected flash must reuse port");
+            assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
+            assert.strictEqual(page.snapshot().connected, true);
             await page.disconnect();
 
-            // 场景 B：未连接直接点刷机 -> 弹 1 次口 -> 扛过 1 次瞬时 open NetworkError + 1 次丢包 -> 自动连回
+            // 降级场景：已连接比 latest 更新的版本 -> 必须弹 confirm，拒绝时中止、确认时执行刷机并自动重连
+            mock.setDeviceVersion("v10.0.0");
+            await page.connect();
+            mock.esptoolLog.length = 0;
+            await page.flash();
+            assert.strictEqual(confirmCalls.length, 1, "downgrade flash must trigger confirm dialog");
+            assert(confirmCalls[0].includes("降级"), confirmCalls[0]);
+            assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 0, "cancelled downgrade still wrote flash");
+            env.window.confirm = (msg) => { confirmCalls.push(msg); return true; };
+            await page.flash();
+            assert.strictEqual(confirmCalls.length, 2, "accepted downgrade confirm not recorded");
+            assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
+            assert.strictEqual(page.snapshot().connected, true);
+            assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
+            await page.disconnect();
+            env.window.confirm = () => true;
+
+            // P1-2 回归：connect() 等待在途 disconnectPromise 期间，以及已连接刷机预断连期间，
+            // disconnect() 不得把 #wpt-device-status 覆写为“未连接”
+            await page.connect();
+            let observedStatusDuringBusyDisconnect = null;
+            const origReqPortForBusy = env.window.navigator.serial.requestPort;
+            env.window.navigator.serial.requestPort = async () => {
+              observedStatusDuringBusyDisconnect = {
+                state: env.document.querySelector("#wpt-device-status").dataset.state,
+                text: env.document.querySelector("#wpt-device-status").textContent
+              };
+              return origReqPortForBusy();
+            };
+            const slowDisconnect = page.disconnect();
+            const busyReconnect = page.connect();
+            await Promise.all([slowDisconnect, busyReconnect]);
+            env.window.navigator.serial.requestPort = origReqPortForBusy;
+            assert.strictEqual(observedStatusDuringBusyDisconnect.state, "working", `disconnect clobbered connecting status: ${JSON.stringify(observedStatusDuringBusyDisconnect)}`);
+            assert(!observedStatusDuringBusyDisconnect.text.includes("未连接"), `disconnect clobbered connecting text: ${observedStatusDuringBusyDisconnect.text}`);
+            await page.disconnect();
+
+            // 场景 B：未连接直接点刷机 -> 不弹 confirm、弹 1 次口 -> 扛过 1 次瞬时 open NetworkError + 1 次丢包 -> 自动连回并开启监视
+            confirmCalls = [];
+            env.window.confirm = (msg) => { confirmCalls.push(msg); return false; };
             mock.resetRequestPortCount();
             mock.setDeviceVersion("v4.10");
             mock.setNextOpenFailures(1, "NetworkError");
             mock.swallowNext("hello", 1);
             await page.flash();
+            assert.strictEqual(confirmCalls.length, 0, "disconnected flash must not trigger confirm dialog");
             assert.strictEqual(mock.snapshot().requestPortCount, 1, "disconnected flash + auto-reconnect must prompt once");
             assert.strictEqual(page.snapshot().connected, true);
+            assert.strictEqual(page.snapshot().monitorActive, true);
             assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
             await page.disconnect();
 
-            // 场景 C：自动重连已 open 串口但 helloWhenReady 期间读流致命中断 -> 必须真正释放打开的串口且保持“刷机完成”
+            // 场景 C：自动重连已 open 串口但 helloWhenReady 期间读流致命中断 -> 必须真正释放打开的串口且保留“刷机完成”
             mock.clearWrites();
             mock.swallowNext("hello", 1);
             const flashWithOpenedFail = page.flash();
@@ -553,18 +652,19 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert.strictEqual(page.snapshot().connected, false);
             assert.strictEqual(page.snapshot().portReleased, true);
             assert.strictEqual(mock.snapshot().opened, false, "opened port leaked after post-flash hello failure");
-            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
-            assert(env.document.querySelector("#wpt-flash-status").textContent.includes("刷机完成"));
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").dataset.state, "warning");
+            assert(env.document.querySelector("#wpt-device-status").textContent.includes("刷机完成"));
             assert.strictEqual(env.document.querySelector("#wpt-alert").dataset.kind, "warning");
             assert(env.document.querySelector("#wpt-alert").textContent.includes("刷机完成，但自动连接失败"));
 
-            // 场景 D：硬件复位未确认 -> 不做自动重连，保持刷机完成并提示拔插 USB
+            // 场景 D：硬件复位未确认 -> 不做自动重连，保留“刷机完成”并提示拔插 USB
             mock.setFailReset(true);
             await page.flash();
             mock.setFailReset(false);
             assert.strictEqual(page.snapshot().connected, false);
             assert.strictEqual(mock.snapshot().opened, false);
-            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").dataset.state, "warning");
+            assert(env.document.querySelector("#wpt-device-status").textContent.includes("刷机完成"));
             assert.strictEqual(env.document.querySelector("#wpt-alert").dataset.kind, "warning");
             assert(env.document.querySelector("#wpt-alert").textContent.includes("拔插 USB"));
           } finally {
@@ -713,7 +813,8 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert.strictEqual(page.snapshot().busy, false);
             assert.strictEqual(page.snapshot().connected, false);
             assert.strictEqual(mock.snapshot().opened, false);
-            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert.strictEqual(env.document.querySelector("#wpt-device-status").dataset.state, "warning");
+            assert(env.document.querySelector("#wpt-device-status").textContent.includes("刷机完成"));
             assert.strictEqual(env.document.querySelector("#wpt-alert").dataset.kind, "warning");
             assert(env.document.querySelector("#wpt-alert").textContent.includes("刷机完成，但自动连接失败"));
 
@@ -763,7 +864,8 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert.strictEqual(page.snapshot().busy, false, "state.busy wedged after hanging transport.disconnect");
             assert.strictEqual(page.snapshot().connected, false);
             assert(elapsed < 4500, `bounded disconnect timeout exceeded: ${elapsed}ms`);
-            assert.strictEqual(envHang.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert.strictEqual(envHang.document.querySelector("#wpt-device-status").dataset.state, "warning");
+            assert(envHang.document.querySelector("#wpt-device-status").textContent.includes("刷机完成"));
             assert(envHang.document.querySelector("#wpt-alert").textContent.includes("未能释放"), envHang.document.querySelector("#wpt-alert").textContent);
           } finally {
             envHang.cleanup();

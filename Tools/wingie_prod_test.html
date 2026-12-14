@@ -59,24 +59,23 @@
     #wingie-prod-test .wpt-header-bar {
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-start;
       gap: 12px;
-      margin: 0 0 24px;
+      margin: 0 0 14px;
     }
 
     #wingie-prod-test .wpt-header-bar #wpt-language {
       flex: 0 0 auto;
     }
 
-    #wingie-prod-test .wpt-header-bar #wpt-page-status {
-      flex: 1 1 auto;
-      text-align: right;
-    }
-
     #wingie-prod-test h2 {
-      margin: 22px 0 8px;
+      margin: 18px 0 8px;
       font-family: Georgia, "Times New Roman", serif;
       font-size: 21px;
+    }
+
+    #wingie-prod-test .wpt-section h2 {
+      margin-top: 0;
     }
 
     #wingie-prod-test p {
@@ -91,6 +90,10 @@
       cursor: pointer;
     }
 
+    #wingie-prod-test button.wpt-btn-primary {
+      font-weight: 700;
+    }
+
     #wingie-prod-test button:disabled {
       color: #808080;
       border-style: inset;
@@ -103,6 +106,15 @@
       flex-wrap: wrap;
       gap: 8px 14px;
       margin: 8px 0;
+    }
+
+    #wingie-prod-test .wpt-package-row {
+      color: #333;
+      font-size: 14px;
+    }
+
+    #wingie-prod-test .wpt-package-note {
+      color: #444;
     }
 
     #wingie-prod-test .wpt-field {
@@ -160,6 +172,10 @@
 
     #wingie-prod-test .wpt-status[data-state="working"] {
       background: #e8e0c0;
+    }
+
+    #wingie-prod-test .wpt-status[data-state="warning"] {
+      background: #f0e8c8;
     }
 
     #wingie-prod-test .wpt-status[data-state="error"] {
@@ -263,53 +279,37 @@
   <script src="../nav.js"></script>
   <main id="wingie-prod-test">
     <h1>Wingie2 产测</h1>
-    <p class="wpt-version" data-i18n-zh="读取版本 · 一键刷机 · MIDI 检测 · 控件计数" data-i18n-en="Version · Flash · MIDI · Control check"></p>
+    <p class="wpt-version" data-i18n-zh="刷机 · 连接 · MIDI 检测 · 控件计数" data-i18n-en="Flash · Connect · MIDI · Control check"></p>
 
     <div class="wpt-header-bar">
       <button id="wpt-language" type="button">中文 / EN</button>
-      <div id="wpt-page-status" class="wpt-status" data-state="idle"></div>
     </div>
 
     <div id="wpt-alert" class="wpt-alert" data-kind="info" data-visible="false" hidden></div>
 
     <section class="wpt-section">
-      <h2 data-i18n-zh="1 · 串口与固件版本" data-i18n-en="1 · Serial &amp; firmware version"></h2>
+      <h2 data-i18n-zh="1 · 刷机与连接" data-i18n-en="1 · Flash &amp; connect"></h2>
+      <p data-i18n-zh="新机直接刷入最新固件，刷完自动连接（保留用户设置，不擦除 NVS）；已刷好机器复测可直接连接。" data-i18n-en="New units: install the latest firmware and auto-connect (user settings preserved, NVS untouched). Already-flashed units can connect directly to retest."></p>
       <div class="wpt-row">
-        <button id="wpt-connect" type="button" data-i18n-zh="连接 Wingie2" data-i18n-en="Connect Wingie2"></button>
+        <button id="wpt-flash" type="button" class="wpt-btn-primary" data-i18n-zh="刷入最新固件并连接" data-i18n-en="Install latest &amp; connect" disabled></button>
+        <button id="wpt-connect" type="button" data-i18n-zh="仅连接（复测）" data-i18n-en="Connect only (retest)"></button>
         <button id="wpt-disconnect" type="button" data-i18n-zh="断开" data-i18n-en="Disconnect" hidden></button>
-        <span id="wpt-serial-status" class="wpt-status" data-state="idle">未连接</span>
+        <span id="wpt-device-status" class="wpt-status" data-state="idle">未连接</span>
       </div>
-      <div class="wpt-field">
-        <span class="wpt-label" data-i18n-zh="设备固件版本" data-i18n-en="Device firmware"></span>
-        <span id="wpt-device-version" class="wpt-value">—</span>
-      </div>
-      <div class="wpt-field">
-        <span class="wpt-label" data-i18n-zh="最新固件版本（latest/ 目录）" data-i18n-en="Latest firmware (latest/ directory)"></span>
+      <div class="wpt-row wpt-package-row">
+        <span data-i18n-zh="最新固件包" data-i18n-en="Latest package"></span>
         <span id="wpt-latest-version" class="wpt-value">—</span>
+        <span id="wpt-package-status" class="wpt-package-note"></span>
         <button id="wpt-reload-latest" type="button" data-i18n-zh="重新读取" data-i18n-en="Reload"></button>
-      </div>
-      <div class="wpt-field">
-        <span class="wpt-label" data-i18n-zh="版本状态" data-i18n-en="Version status"></span>
-        <span id="wpt-version-status" class="wpt-status" data-state="idle"></span>
-      </div>
-    </section>
-
-    <section class="wpt-section">
-      <h2 data-i18n-zh="2 · 一键刷入最新固件" data-i18n-en="2 · Install latest firmware"></h2>
-      <p data-i18n-zh="以最新固件包（本页 latest/ 目录的 manifest.json 与四段镜像）覆盖设备应用区；用户设置保留，不擦除 NVS。" data-i18n-en="Writes the latest package (manifest.json and four images from this page's latest/ directory) over the device app area; user settings are preserved, NVS is not erased."></p>
-      <div class="wpt-row">
-        <button id="wpt-flash" type="button" data-i18n-zh="一键刷入最新固件" data-i18n-en="Install latest firmware" disabled></button>
-        <span id="wpt-flash-status" class="wpt-status" data-state="idle">待机</span>
       </div>
       <div class="wpt-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <div id="wpt-progress-fill" class="wpt-progress-fill"></div>
       </div>
-      <div id="wpt-progress-label" data-i18n-zh="待机" data-i18n-en="Idle"></div>
       <div id="wpt-log" class="wpt-log"></div>
     </section>
 
     <section class="wpt-section">
-      <h2 data-i18n-zh="3 · MIDI 输入检测" data-i18n-en="3 · MIDI input test"></h2>
+      <h2 data-i18n-zh="2 · MIDI 输入检测" data-i18n-en="2 · MIDI input test"></h2>
       <p data-i18n-zh="选择电脑的 MIDI 输出设备（连接 Wingie2 TRS 输入），页面直接发送音符序列并核对 Wingie2 的接收计数；也可从外部 MIDI 源发送、页面监听。" data-i18n-en="Pick a MIDI output device (cabled to the Wingie2 TRS input); the page sends a note sequence and checks Wingie2's receive counter. An external MIDI source can also be used while the page listens."></p>
       <div class="wpt-row">
         <label class="wpt-field">
@@ -340,8 +340,8 @@
     </section>
 
     <section class="wpt-section">
-      <h2 data-i18n-zh="4 · 控件监视" data-i18n-en="4 · Control monitor"></h2>
-      <p data-i18n-zh="打开开关后清零计数，格子全部为红；逐一操作下列 34 个控件，每格获得计数即实时变绿。全部变绿即通过。" data-i18n-en="Turn the monitor on and reset counts: every cell turns red. Operate each of the 34 controls below; a cell turns green as soon as it receives a count. All green means pass."></p>
+      <h2 data-i18n-zh="3 · 控件监视" data-i18n-en="3 · Control monitor"></h2>
+      <p data-i18n-zh="连接后自动开启监视，逐一操作下列 34 个控件，每格获得计数即实时变绿；全部变绿即通过。需要重测时点“清零计数”。" data-i18n-en="Monitoring starts automatically after connecting. Operate each of the 34 controls below; a cell turns green as soon as it receives a count. All green means pass. Click “Reset counts” to retest."></p>
       <div class="wpt-row">
         <label class="wpt-field">
           <input id="wpt-monitor-toggle" type="checkbox">
@@ -419,7 +419,7 @@
     </section>
 
     <section class="wpt-section">
-      <h2 data-i18n-zh="5 · 音频 arp 音源（声卡）" data-i18n-en="5 · Audio arp source (sound card)"></h2>
+      <h2 data-i18n-zh="4 · 音频 arp 音源（声卡）" data-i18n-en="4 · Audio arp source (sound card)"></h2>
       <p data-i18n-zh="选择声卡，循环播放琶音作为音频音源，经 LINE 输入送入 Wingie2，人工听测共鸣器响应。开始前请把 Wingie2 音源切到 LINE。" data-i18n-en="Pick a sound card; a looping arpeggio plays as an audio source into the Wingie2 LINE input to check resonator response by ear. Switch the Wingie2 source to LINE first."></p>
       <p data-i18n-zh="浏览器输出固定为立体声（所选设备的前两通道）。多通道声卡请用驱动软件或系统音频设置把需要的通道对暴露为独立音频设备，再在此选择该设备——选设备即选通道对。" data-i18n-en="Browser output is always stereo (the first two channels of the selected device). For multi-channel sound cards, expose the needed channel pairs as separate system audio devices in the driver software or system audio settings, then pick that device here — device selection is channel selection."></p>
       <div class="wpt-row">
@@ -503,20 +503,16 @@
       const root = document.querySelector("#wingie-prod-test");
       const elements = {
         language: root.querySelector("#wpt-language"),
-        pageStatus: root.querySelector("#wpt-page-status"),
         alert: root.querySelector("#wpt-alert"),
         connect: root.querySelector("#wpt-connect"),
         disconnect: root.querySelector("#wpt-disconnect"),
-        serialStatus: root.querySelector("#wpt-serial-status"),
-        deviceVersion: root.querySelector("#wpt-device-version"),
+        deviceStatus: root.querySelector("#wpt-device-status"),
         latestVersion: root.querySelector("#wpt-latest-version"),
+        packageStatus: root.querySelector("#wpt-package-status"),
         reloadLatest: root.querySelector("#wpt-reload-latest"),
-        versionStatus: root.querySelector("#wpt-version-status"),
         flash: root.querySelector("#wpt-flash"),
-        flashStatus: root.querySelector("#wpt-flash-status"),
         progress: root.querySelector(".wpt-progress"),
         progressFill: root.querySelector("#wpt-progress-fill"),
-        progressLabel: root.querySelector("#wpt-progress-label"),
         log: root.querySelector("#wpt-log"),
         midiDevice: root.querySelector("#wpt-midi-device"),
         midiRefresh: root.querySelector("#wpt-midi-refresh"),
@@ -588,10 +584,22 @@
         monitorActive: false,
         busy: false,
         language: localStorage.getItem("wg-lang") || localStorage.getItem("wpt-lang") || (navigator.language && navigator.language.indexOf("zh") === 0 ? "zh" : "en"),
-        versionStatusLabel: null,
-        pageStatusLabel: null,
-        progressLabelMessage: {zh: "待机", en: "Idle"},
-        alertMessage: null
+        deviceStatusState: "idle",
+        deviceStatusMessage: {zh: "未连接", en: "Not connected"},
+        packageStatusMessage: null,
+        countsStatusState: "idle",
+        countsStatusMessage: null,
+        midiSendStatusState: "idle",
+        midiSendStatusMessage: null,
+        midiSendResultMessage: null,
+        midiStatusState: "idle",
+        midiStatusMessage: null,
+        midiResultMessage: null,
+        audioStatusState: "idle",
+        audioStatusMessage: null,
+        audioResultMessage: null,
+        alertMessage: null,
+        alertSource: null
       };
 
       function copy(chinese, english) {
@@ -618,10 +626,21 @@
         });
         document.documentElement.lang = state.language === "zh" ? "zh-CN" : "en";
         elements.language.textContent = state.language === "zh" ? "中文 / EN" : "EN / 中文";
-        elements.versionStatus.textContent = localized(state.versionStatusLabel);
-        elements.pageStatus.textContent = localized(state.pageStatusLabel);
+        elements.deviceStatus.dataset.state = state.deviceStatusState;
+        elements.deviceStatus.textContent = localized(state.deviceStatusMessage);
+        elements.packageStatus.textContent = localized(state.packageStatusMessage);
+        elements.countsStatus.dataset.state = state.countsStatusState;
+        elements.countsStatus.textContent = localized(state.countsStatusMessage);
+        elements.midiSendStatus.dataset.state = state.midiSendStatusState;
+        elements.midiSendStatus.textContent = localized(state.midiSendStatusMessage);
+        elements.midiSendResult.textContent = localized(state.midiSendResultMessage);
+        elements.midiStatus.dataset.state = state.midiStatusState;
+        elements.midiStatus.textContent = localized(state.midiStatusMessage);
+        elements.midiResult.textContent = localized(state.midiResultMessage);
+        elements.audioStatus.dataset.state = state.audioStatusState;
+        elements.audioStatus.textContent = localized(state.audioStatusMessage);
+        elements.audioResult.textContent = localized(state.audioResultMessage);
         elements.alert.textContent = localized(state.alertMessage);
-        elements.progressLabel.textContent = localized(state.progressLabelMessage);
         renderMidiLive();
         renderCounts();
         renderControls();
@@ -632,8 +651,59 @@
         node.textContent = text;
       }
 
-      function showAlert(message, kind = "info") {
+      function setDeviceStatus(status, message) {
+        state.deviceStatusState = status;
+        state.deviceStatusMessage = message || null;
+        setStatus(elements.deviceStatus, status, localized(state.deviceStatusMessage));
+      }
+
+      function setPackageStatus(message) {
+        state.packageStatusMessage = message || null;
+        elements.packageStatus.textContent = localized(state.packageStatusMessage);
+      }
+
+      function setCountsStatus(status, message) {
+        state.countsStatusState = status;
+        state.countsStatusMessage = message || null;
+        setStatus(elements.countsStatus, status, localized(state.countsStatusMessage));
+      }
+
+      function setMidiSendStatus(status, message) {
+        state.midiSendStatusState = status;
+        state.midiSendStatusMessage = message || null;
+        setStatus(elements.midiSendStatus, status, localized(state.midiSendStatusMessage));
+      }
+
+      function setMidiSendResult(message) {
+        state.midiSendResultMessage = message || null;
+        elements.midiSendResult.textContent = localized(state.midiSendResultMessage);
+      }
+
+      function setMidiStatus(status, message) {
+        state.midiStatusState = status;
+        state.midiStatusMessage = message || null;
+        setStatus(elements.midiStatus, status, localized(state.midiStatusMessage));
+      }
+
+      function setMidiResult(message) {
+        state.midiResultMessage = message || null;
+        elements.midiResult.textContent = localized(state.midiResultMessage);
+      }
+
+      function setAudioStatus(status, message) {
+        state.audioStatusState = status;
+        state.audioStatusMessage = message || null;
+        setStatus(elements.audioStatus, status, localized(state.audioStatusMessage));
+      }
+
+      function setAudioResult(message) {
+        state.audioResultMessage = message || null;
+        elements.audioResult.textContent = localized(state.audioResultMessage);
+      }
+
+      function showAlert(message, kind = "info", source = null) {
         state.alertMessage = message || null;
+        state.alertSource = state.alertMessage ? source : null;
         elements.alert.textContent = localized(state.alertMessage);
         elements.alert.dataset.kind = kind;
         elements.alert.dataset.visible = state.alertMessage ? "true" : "false";
@@ -646,12 +716,10 @@
         elements.log.scrollTop = elements.log.scrollHeight;
       }
 
-      function setProgress(percent, label) {
+      function setProgress(percent) {
         const clipped = Math.max(0, Math.min(100, Number(percent) || 0));
         elements.progressFill.style.width = `${clipped}%`;
         elements.progress.setAttribute("aria-valuenow", String(Math.round(clipped)));
-        state.progressLabelMessage = label || copy(`${Math.round(clipped)}%`, `${Math.round(clipped)}%`);
-        elements.progressLabel.textContent = localized(state.progressLabelMessage);
       }
 
       function formatBytes(bytes) {
@@ -860,8 +928,9 @@
         state.packageReady = false;
         state.images = [];
         state.latestVersion = null;
-        state.pageStatusLabel = copy("正在读取最新固件包…", "Reading latest firmware…");
-        applyLanguage();
+        elements.latestVersion.textContent = "—";
+        setPackageStatus(copy("读取中…", "Reading…"));
+        refreshVersionStatus();
         renderControls();
         try {
           const loaded = await fetchWithTimeout(LATEST_MANIFEST_URL, "latest/manifest.json", async (response) => ({
@@ -873,22 +942,23 @@
           state.images = [];
           for (let index = 0; index < manifest.parts.length; index += 1) {
             const part = manifest.parts[index];
-            setProgress(0, copy(`正在校验 ${part.name}…`, `Verifying ${part.name}…`));
+            setPackageStatus(copy(`正在校验 ${part.name}…`, `Verifying ${part.name}…`));
             state.images[index] = await downloadImage(part, manifestResponseUrl);
           }
           state.latestVersion = manifest.version;
           elements.latestVersion.textContent = state.latestVersion;
           state.packageReady = true;
-          setProgress(0, copy("待机", "Idle"));
-          state.pageStatusLabel = copy(`最新固件 ${manifest.version} · SHA-256 已校验`, `Latest firmware ${manifest.version} · SHA-256 verified`);
+          setProgress(0);
+          setPackageStatus(copy("SHA-256 已校验", "SHA-256 verified"));
           appendLog(`最新固件包 ${manifest.version} 的四段 SHA-256 校验通过`);
           refreshVersionStatus();
-          showAlert("", "info");
+          if (state.alertSource === "package") showAlert("", "info");
         } catch (error) {
-          setProgress(0, copy("待机", "Idle"));
-          state.pageStatusLabel = copy("未找到可用最新固件包（latest/ 目录）", "No latest firmware package found (latest/ directory)");
+          setProgress(0);
+          setPackageStatus(copy("未找到可用包（latest/ 目录）", "Package unavailable (latest/ directory)"));
           elements.latestVersion.textContent = "—";
-          showAlert(copy(`最新固件包读取失败：${error.message}`, `Failed to read latest firmware: ${error.message}`), "error");
+          refreshVersionStatus();
+          showAlert(copy(`最新固件包读取失败：${error.message}`, `Failed to read latest firmware: ${error.message}`), "error", "package");
           appendLog(`最新固件包读取失败：${error.message}`);
         } finally {
           state.loadingPackage = false;
@@ -898,28 +968,31 @@
       }
 
       function refreshVersionStatus() {
+        if (!state.connected) return;
         const latest = state.latestVersion;
         const device = state.deviceVersion;
-        if (!latest) {
-          state.versionStatusLabel = copy("无最新固件包可对比", "No latest package to compare");
-          setStatus(elements.versionStatus, "idle", localized(state.versionStatusLabel));
+        if (!state.protocolSupported) {
+          setDeviceStatus("warning", copy(
+            device ? `已连接 · ${device}（固件过旧，不支持控件监视）` : "已连接 · 固件过旧（不支持控件监视）",
+            device ? `Connected · ${device} (old firmware, no monitor)` : "Connected · old firmware (no monitor)"
+          ));
           return;
         }
         if (!device) {
-          state.versionStatusLabel = copy("设备未识别版本（固件过旧），建议刷入最新固件", "Device version unknown (old firmware); install the latest firmware");
-          setStatus(elements.versionStatus, "warning", localized(state.versionStatusLabel));
+          setDeviceStatus("warning", copy("已连接 · 版本未知（固件过旧）", "Connected · unknown version (old firmware)"));
+          return;
+        }
+        if (!latest) {
+          setDeviceStatus("ready", copy(`已连接 · ${device}`, `Connected · ${device}`));
           return;
         }
         const comparison = compareVersions(device, latest);
         if (comparison === 0) {
-          state.versionStatusLabel = copy(`设备已是最新（${device}）`, `Device is up to date (${device})`);
-          setStatus(elements.versionStatus, "pass", localized(state.versionStatusLabel));
+          setDeviceStatus("pass", copy(`已连接 · ${device}（已是最新）`, `Connected · ${device} (up to date)`));
         } else if (comparison < 0) {
-          state.versionStatusLabel = copy(`设备 ${device} 可更新至 ${latest}`, `Device ${device} can be updated to ${latest}`);
-          setStatus(elements.versionStatus, "warning", localized(state.versionStatusLabel));
+          setDeviceStatus("warning", copy(`已连接 · ${device}（可更新至 ${latest}）`, `Connected · ${device} (update to ${latest})`));
         } else {
-          state.versionStatusLabel = copy(`设备 ${device} 比最新包 ${latest} 更新`, `Device ${device} is newer than the latest package ${latest}`);
-          setStatus(elements.versionStatus, "warning", localized(state.versionStatusLabel));
+          setDeviceStatus("warning", copy(`已连接 · ${device}（比最新包 ${latest} 更新）`, `Connected · ${device} (newer than ${latest})`));
         }
       }
 
@@ -1086,7 +1159,7 @@
             if (!retryable || state.disconnecting || !state.writer || Date.now() + HELLO_RETRY_DELAY_MS >= deadline) {
               throw error;
             }
-            setStatus(elements.serialStatus, "working", languageText("Wingie2 正在启动…", "Wingie2 is starting…"));
+            setDeviceStatus("working", copy("Wingie2 正在启动…", "Wingie2 is starting…"));
             await new Promise((resolve) => window.setTimeout(resolve, HELLO_RETRY_DELAY_MS));
           }
         }
@@ -1133,10 +1206,14 @@
         state.deviceVersion = typeof hello.firmware === "string" && hello.firmware ? hello.firmware : null;
         state.protocolSupported = true;
         state.connected = true;
-        elements.deviceVersion.textContent = state.deviceVersion || languageText("未知（固件过旧）", "Unknown (old firmware)");
+        // 连接成功后自动开启控件监视，无需额外勾选
+        state.monitorActive = true;
+        elements.monitorToggle.checked = true;
+        state.counts = null;
+        setCountsStatus("working", copy("监视中：请逐一操作控件…", "Monitoring: operate each control…"));
+        renderCounts();
         refreshVersionStatus();
         startPolling();
-        setStatus(elements.serialStatus, "ready", languageText("Wingie2 已连接", "Connected"));
         return hello;
       }
 
@@ -1145,8 +1222,8 @@
         const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
         if (error && /^hello /.test(error.message) && / timeout$/.test(error.message)) {
           return copy(
-            `连接失败：Wingie2 没有响应（hello timeout）。设备可能运行不支持产测的旧固件，请直接点击“一键刷入最新固件”，或检查串口与开机状态。${suffixZh}`,
-            `Connection failed: Wingie2 did not respond (hello timeout). The device may be running older firmware without test support — click “Install latest firmware” directly, or check the serial port and power.${suffixEn}`
+            `连接失败：Wingie2 没有响应（hello timeout）。新板或旧固件请直接点击“刷入最新固件并连接”，或检查串口与开机状态。${suffixZh}`,
+            `Connection failed: Wingie2 did not respond (hello timeout). For new units or older firmware, click “Install latest & connect” directly, or check the serial port and power.${suffixEn}`
           );
         }
         return copy(`连接失败：${error.message}${suffixZh}`, `Connection failed: ${error.message}${suffixEn}`);
@@ -1189,14 +1266,12 @@
         state.midiTestPassed = false;
         state.midiSendActive = false;
         state.midiSendPending = null;
-        elements.deviceVersion.textContent = "—";
-        refreshVersionStatus();
         renderMidiLive();
-        setStatus(elements.midiSendStatus, "idle", "");
-        elements.midiSendResult.textContent = "";
-        setStatus(elements.midiStatus, "idle", "");
-        elements.midiResult.textContent = "";
-        setStatus(elements.countsStatus, "idle", "");
+        setMidiSendStatus("idle", null);
+        setMidiSendResult(null);
+        setMidiStatus("idle", null);
+        setMidiResult(null);
+        setCountsStatus("idle", null);
         renderCounts();
       }
 
@@ -1204,7 +1279,7 @@
         if (state.busy || state.connected) return;
         state.busy = true;
         showAlert("");
-        setStatus(elements.serialStatus, "working", languageText("正在连接…", "Connecting…"));
+        setDeviceStatus("working", copy("正在连接…", "Connecting…"));
         renderControls();
         try {
           if (state.disconnectPromise) {
@@ -1223,10 +1298,10 @@
           }
           const selectedPort = await navigator.serial.requestPort();
           await openAndHandshake(selectedPort);
-          showAlert(copy("已连接；设备每 500ms 上报控件计数与 MIDI 统计。", "Connected; the device reports control counts and MIDI stats every 500 ms."), "success");
+          showAlert(copy("已连接，控件监视已开启；设备每 500ms 上报控件计数与 MIDI 统计。", "Connected and control monitor enabled; device reports control counts and MIDI stats every 500 ms."), "success");
         } catch (error) {
           const released = error && error.disconnectPending ? false : await disconnect(false);
-          setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
+          setDeviceStatus("error", copy("连接失败", "Connection failed"));
           showAlert(connectFailureAlert(error, released), "error");
         } finally {
           state.busy = false;
@@ -1242,7 +1317,7 @@
           const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
           const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
           showAlert(copy(`连接已断开：${error.message}${suffixZh}`, `Connection lost: ${error.message}${suffixEn}`), "error");
-          setStatus(elements.serialStatus, "error", languageText("已断开", "Disconnected"));
+          setDeviceStatus("error", copy("已断开", "Disconnected"));
         });
       }
 
@@ -1286,7 +1361,11 @@
           state.disconnecting = false;
           state.inputBuffer = "";
           resetDeviceTestState();
-          setStatus(elements.serialStatus, "idle", languageText("未连接", "Not connected"));
+          // connect() / flashFirmware() 持有 state.busy 时由调用方掌控 #wpt-device-status，
+          // 避免在途或预断连将其覆写回“未连接”。
+          if (!state.busy) {
+            setDeviceStatus("idle", copy("未连接", "Not connected"));
+          }
           const allReleased = released && !state.leakedPort;
           if (announce) {
             showAlert(
@@ -1325,14 +1404,18 @@
         try {
           response = await request("get_controls");
         } catch (error) {
+          if (!state.connected || state.disconnecting) return;
           const code = error.payload && error.payload.error && error.payload.error.code;
           if (code === "unknown_operation") {
             state.protocolSupported = false;
+            state.monitorActive = false;
+            elements.monitorToggle.checked = false;
+            setCountsStatus("idle", null);
             stopPolling();
-            showAlert(copy("设备固件过旧，不支持 get_controls 命令；请先刷入最新固件。", "Device firmware is too old and does not support get_controls; install the latest firmware first."), "warning");
-            setStatus(elements.serialStatus, "warning", languageText("固件过旧", "Old firmware"));
+            showAlert(copy("设备固件过旧，不支持控件监视；请先点击“刷入最新固件并连接”。", "Device firmware is too old and does not support the control monitor; click “Install latest & connect” first."), "warning");
+            refreshVersionStatus();
             renderControls();
-          } else if (state.connected && !state.disconnecting) {
+          } else {
             appendLog(`轮询 get_controls 失败：${error.message || error}`);
           }
           return;
@@ -1389,6 +1472,8 @@
         if (!state.midiAccess) {
           const placeholder = document.createElement("option");
           placeholder.value = "";
+          placeholder.dataset.i18nZh = "未加载";
+          placeholder.dataset.i18nEn = "Not loaded";
           placeholder.textContent = languageText("未加载", "Not loaded");
           select.append(placeholder);
         } else {
@@ -1402,6 +1487,8 @@
           if (state.midiOutputs.length === 0) {
             const placeholder = document.createElement("option");
             placeholder.value = "";
+            placeholder.dataset.i18nZh = "未找到 MIDI 输出设备";
+            placeholder.dataset.i18nEn = "No MIDI output device found";
             placeholder.textContent = languageText("未找到 MIDI 输出设备", "No MIDI output device found");
             select.append(placeholder);
           } else if (previous && state.midiOutputs.some((output) => output.id === previous)) {
@@ -1430,8 +1517,8 @@
           startedAt: Date.now()
         };
         localStorage.setItem("wpt-midi-device", output.id);
-        setStatus(elements.midiSendStatus, "working", languageText("正在发送…", "Sending…"));
-        elements.midiSendResult.textContent = "";
+        setMidiSendStatus("working", copy("正在发送…", "Sending…"));
+        setMidiSendResult(null);
         renderControls();
         try {
           for (const pitch of MIDI_SEND_NOTES) {
@@ -1447,8 +1534,8 @@
         } catch (error) {
           state.midiSendActive = false;
           state.midiSendPending = null;
-          setStatus(elements.midiSendStatus, "error", languageText("发送失败", "Send failed"));
-          elements.midiSendResult.textContent = languageText(`发送失败：${error.message}`, `Send failed: ${error.message}`);
+          setMidiSendStatus("error", copy("发送失败", "Send failed"));
+          setMidiSendResult(copy(`发送失败：${error.message}`, `Send failed: ${error.message}`));
           renderControls();
         }
       }
@@ -1461,28 +1548,28 @@
         if (pending.received >= minimum) {
           state.midiSendPending = null;
           state.midiSendActive = false;
-          setStatus(elements.midiSendStatus, "pass", languageText("通过：MIDI 输入通路正常", "Passed: MIDI input path is healthy"));
-          elements.midiSendResult.textContent = languageText(
+          setMidiSendStatus("pass", copy("通过：MIDI 输入通路正常", "Passed: MIDI input path is healthy"));
+          setMidiSendResult(copy(
             `已发送 ${pending.expected} 条，Wingie2 收到 ${pending.received} 条。`,
             `Sent ${pending.expected} messages; Wingie2 received ${pending.received}.`
-          );
+          ));
           appendLog(`MIDI 发送测试通过：收到 ${pending.received}/${pending.expected} 条`);
           renderControls();
         } else if (Date.now() - pending.startedAt > 4000) {
           state.midiSendPending = null;
           state.midiSendActive = false;
-          setStatus(elements.midiSendStatus, "fail", languageText("失败：接收计数不足", "Failed: receive count too low"));
-          elements.midiSendResult.textContent = languageText(
+          setMidiSendStatus("fail", copy("失败：接收计数不足", "Failed: receive count too low"));
+          setMidiSendResult(copy(
             `已发送 ${pending.expected} 条，Wingie2 仅收到 ${pending.received} 条。请检查 TRS 连接与设备选择。`,
             `Sent ${pending.expected} messages; Wingie2 only received ${pending.received}. Check the TRS cable and device selection.`
-          );
+          ));
           appendLog(`MIDI 发送测试失败：仅收到 ${pending.received}/${pending.expected} 条`);
           renderControls();
         } else {
-          elements.midiSendResult.textContent = languageText(
+          setMidiSendResult(copy(
             `已收到 ${pending.received}/${pending.expected} 条…`,
             `Received ${pending.received}/${pending.expected} messages…`
-          );
+          ));
         }
       }
 
@@ -1502,14 +1589,14 @@
         state.midiTestBaseline = state.midiRx;
         state.midiTestPassed = false;
         state.midiTestActive = true;
-        setStatus(elements.midiStatus, "working", languageText("测试中：请发送音符…", "Testing: send notes…"));
-        elements.midiResult.textContent = "";
+        setMidiStatus("working", copy("测试中：请发送音符…", "Testing: send notes…"));
+        setMidiResult(null);
         renderControls();
       }
 
       function stopMidiTest() {
         state.midiTestActive = false;
-        setStatus(elements.midiStatus, "idle", languageText("已停止", "Stopped"));
+        setMidiStatus("idle", copy("已停止", "Stopped"));
         renderControls();
       }
 
@@ -1519,11 +1606,11 @@
         if (received >= MIDI_PASS_THRESHOLD) {
           state.midiTestPassed = true;
           state.midiTestActive = false;
-          setStatus(elements.midiStatus, "pass", languageText("通过：MIDI 输入正常", "Passed: MIDI input is working"));
-          elements.midiResult.textContent = languageText(`已收到 ${received} 条消息，输入通路正常。`, `Received ${received} messages; input path is healthy.`);
+          setMidiStatus("pass", copy("通过：MIDI 输入正常", "Passed: MIDI input is working"));
+          setMidiResult(copy(`已收到 ${received} 条消息，输入通路正常。`, `Received ${received} messages; input path is healthy.`));
           renderControls();
         } else {
-          elements.midiResult.textContent = languageText(`已收到 ${received} 条消息，继续发送音符…`, `Received ${received} messages so far; keep sending notes…`);
+          setMidiResult(copy(`已收到 ${received} 条消息，继续发送音符…`, `Received ${received} messages so far; keep sending notes…`));
         }
       }
 
@@ -1565,6 +1652,8 @@
         if (state.audioDevices.length === 0) {
           const placeholder = document.createElement("option");
           placeholder.value = "";
+          placeholder.dataset.i18nZh = "未找到声卡";
+          placeholder.dataset.i18nEn = "No sound card found";
           placeholder.textContent = languageText("未找到声卡", "No sound card found");
           select.append(placeholder);
         } else {
@@ -1607,8 +1696,8 @@
           await context.resume();
           state.audioNoteIndex = 0;
           state.audioPlaying = true;
-          setStatus(elements.audioStatus, "working", languageText("正在播放循环琶音…", "Playing looping arpeggio…"));
-          elements.audioResult.textContent = "";
+          setAudioStatus("working", copy("正在播放循环琶音…", "Playing looping arpeggio…"));
+          setAudioResult(null);
           scheduleArpNote();
           state.audioTimer = window.setInterval(scheduleArpNote, Number(elements.audioSpeed.value) || 250);
           renderControls();
@@ -1618,8 +1707,8 @@
             state.audioContext = null;
           }
           state.audioPlaying = false;
-          setStatus(elements.audioStatus, "error", languageText("启动失败", "Start failed"));
-          elements.audioResult.textContent = languageText(`播放失败：${error.message}`, `Playback failed: ${error.message}`);
+          setAudioStatus("error", copy("启动失败", "Start failed"));
+          setAudioResult(copy(`播放失败：${error.message}`, `Playback failed: ${error.message}`));
           renderControls();
         }
       }
@@ -1662,7 +1751,7 @@
           try { await state.audioContext.close(); } catch (_) {}
           state.audioContext = null;
         }
-        setStatus(elements.audioStatus, "idle", languageText("已停止", "Stopped"));
+        setAudioStatus("idle", copy("已停止", "Stopped"));
         renderControls();
       }
 
@@ -1710,7 +1799,7 @@
           await request("get_controls", {reset: true});
           state.counts = null;
           renderCounts();
-          setStatus(elements.countsStatus, "idle", languageText("计数已清零", "Counts reset"));
+          setCountsStatus("idle", copy("计数已清零", "Counts reset"));
           appendLog("控件计数已清零");
         } catch (error) {
           showAlert(copy(`清零失败：${error.message}`, `Reset failed: ${error.message}`), "error");
@@ -1881,24 +1970,18 @@
         if (state.busy || !state.packageReady) return;
         const latest = state.latestVersion;
         const device = state.deviceVersion;
+        // 仅降级时弹二次确认；常规刷入最新版一键直达，省去产线重复点确认
         if (device && latest && compareVersions(device, latest) > 0) {
           const proceed = window.confirm(languageText(
             `设备固件 ${device} 比最新包 ${latest} 更新。仍要刷入 ${latest}（降级）吗？`,
             `Device firmware ${device} is newer than the latest package ${latest}. Install ${latest} (downgrade) anyway?`
           ));
           if (!proceed) return;
-        } else if (latest) {
-          const proceed = window.confirm(languageText(
-            `确认将 Wingie2 刷入最新固件 ${latest}？用户设置会保留。`,
-            `Install latest firmware ${latest} on the Wingie2? User settings are retained.`
-          ));
-          if (!proceed) return;
         }
         state.busy = true;
         showAlert("");
-        setStatus(elements.flashStatus, "working", languageText("准备中…", "Preparing…"));
-        state.pageStatusLabel = copy("正在刷入最新固件…", "Installing latest firmware…");
-        applyLanguage();
+        setProgress(0);
+        setDeviceStatus("working", copy("准备刷机…", "Preparing…"));
         renderControls();
         let transport = null;
         let selectedPort = null;
@@ -1935,9 +2018,11 @@
           // 未连接刷机时先选串口再加载 esptool 运行时，避免慢网加载耗尽浏览器瞬时用户手势激活
           if (selectedPort) {
             appendLog("复用已连接串口进入刷机模式");
+            setDeviceStatus("working", copy("进入刷机模式…", "Entering flash mode…"));
           } else {
-            setStatus(elements.flashStatus, "working", languageText("选择串口", "Select port"));
+            setDeviceStatus("working", copy("选择串口…", "Select port…"));
             selectedPort = await navigator.serial.requestPort();
+            setDeviceStatus("working", copy("进入刷机模式…", "Entering flash mode…"));
           }
           const runtime = await loadRuntime();
           state.activeFlashPort = selectedPort;
@@ -1973,11 +2058,13 @@
               reportProgress(_fileIndex, written, total) {
                 const withinPart = total ? written / total : 0;
                 const overall = ((index + withinPart) / state.images.length) * 100;
-                setProgress(overall, copy(`正在安装… ${Math.round(overall)}%`, `Installing… ${Math.round(overall)}%`));
+                const pct = Math.round(overall);
+                setProgress(overall);
+                setDeviceStatus("working", copy(`正在刷入… ${pct}%`, `Installing… ${pct}%`));
               }
             }), FLASH_WRITE_TIMEOUT_MS, "写入超时（USB 连接可能中断）");
           }
-          setProgress(100, copy("安装完成", "Installation complete"));
+          setProgress(100);
           appendLog("全部镜像写入并校验通过，执行 DTR/RTS 硬件复位");
           let resetCompleted = false;
           try {
@@ -1992,11 +2079,8 @@
           if (!flashPortReleased) {
             appendLog("警告：刷机串口未能释放，无法自动连接");
           }
-          setStatus(elements.flashStatus, "pass", languageText("刷机完成", "Installation complete"));
           if (resetCompleted && flashPortReleased && !state.leakedPort) {
-            setStatus(elements.serialStatus, "working", languageText("正在自动连接…", "Reconnecting…"));
-            state.pageStatusLabel = copy("刷机完成，正在等待 Wingie2 重启并自动连接…", "Installation complete; waiting for Wingie2 to restart and reconnect…");
-            applyLanguage();
+            setDeviceStatus("working", copy("刷机完成 · 正在自动连接…", "Installed · reconnecting…"));
             appendLog("等待设备重启并自动连接…");
             await new Promise((resolve) => window.setTimeout(resolve, POST_FLASH_RECONNECT_DELAY_MS));
             try {
@@ -2006,59 +2090,49 @@
               });
               const versionTag = state.deviceVersion || latest || "";
               appendLog(`已自动连接（固件 ${state.deviceVersion || "未知"}）`);
-              state.pageStatusLabel = copy(
-                `刷机完成并已连接（${versionTag}）`,
-                `Installation complete and connected (${versionTag})`
-              );
               showAlert(
                 copy(
-                  `刷机完成，Wingie2 已自动连接（${versionTag}），可直接进行 MIDI 与控件测试。`,
-                  `Installation complete. Wingie2 connected (${versionTag}); ready for MIDI and control tests.`
+                  `刷机完成，Wingie2 已自动连接（${versionTag}），控件监视已开启。`,
+                  `Installation complete. Wingie2 connected (${versionTag}); control monitor enabled.`
                 ),
                 "success"
               );
             } catch (reconnectError) {
               const released = await disconnect(false);
               appendLog(`自动连接失败：${reconnectError.message || reconnectError}`);
-              setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
+              setDeviceStatus("warning", copy("刷机完成 · 自动连接失败", "Installed · auto-connect failed"));
               const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
               const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
-              state.pageStatusLabel = copy(
-                `刷机完成（${latest || ""}），自动连接失败，请手动连接`,
-                `Installation complete (${latest || ""}); auto-connect failed, connect manually`
-              );
               showAlert(
                 copy(
-                  `刷机完成，但自动连接失败（${reconnectError.message}）。请点击“连接 Wingie2”或拔插 USB 重试。${suffixZh}`,
-                  `Installation complete, but auto-connect failed (${reconnectError.message}). Click “Connect Wingie2” or reconnect USB and retry.${suffixEn}`
+                  `刷机完成，但自动连接失败（${reconnectError.message}）。请点击“仅连接（复测）”或拔插 USB 重试。${suffixZh}`,
+                  `Installation complete, but auto-connect failed (${reconnectError.message}). Click “Connect only (retest)” or reconnect USB and retry.${suffixEn}`
                 ),
                 "warning"
               );
             }
           } else if (resetCompleted && (!flashPortReleased || state.leakedPort)) {
-            setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
-            state.pageStatusLabel = copy("刷机完成，但串口未能释放；请刷新本页后再连接", "Installation complete, but the serial port could not be released; reload this page before connecting");
+            setDeviceStatus("warning", copy("刷机完成 · 串口未释放", "Installed · port busy"));
             showAlert(
-              copy("刷机完成，但刷机串口未能释放，无法自动连接。请关闭或刷新本页后再点击“连接 Wingie2”。", "Installation complete, but the flashing port could not be released for auto-connect. Close or reload this page before clicking “Connect Wingie2”."),
+              copy("刷机完成，但刷机串口未能释放，无法自动连接。请关闭或刷新本页后再连接。", "Installation complete, but the flashing port could not be released for auto-connect. Close or reload this page before connecting."),
               "warning"
             );
           } else {
             const leaked = !flashPortReleased || Boolean(state.leakedPort);
             const suffixZh = leaked ? " 另外，串口未能释放；请关闭或刷新本页后再重试。" : "";
             const suffixEn = leaked ? " Also, the serial port could not be released; close or reload this page before retrying." : "";
-            state.pageStatusLabel = copy("刷机完成：请拔插 USB，再点击“连接 Wingie2”验证版本", "Installation complete: reconnect USB, then click “Connect Wingie2” to verify the version.");
+            setDeviceStatus("warning", copy("刷机完成 · 请拔插 USB", "Installed · reconnect USB"));
             showAlert(
               copy(
-                `刷机完成，但未确认自动重启。请拔插 USB 后点击“连接 Wingie2”。${suffixZh}`,
-                `Installation complete, but automatic restart was not confirmed. Reconnect USB, then click “Connect Wingie2”.${suffixEn}`
+                `刷机完成，但未确认自动重启。请拔插 USB 后点击“仅连接（复测）”。${suffixZh}`,
+                `Installation complete, but automatic restart was not confirmed. Reconnect USB, then click “Connect only (retest)”.${suffixEn}`
               ),
               "warning"
             );
           }
         } catch (error) {
           appendLog(`刷机失败：${error.message || error}`);
-          setStatus(elements.flashStatus, "error", languageText("刷机失败", "Installation failed"));
-          state.pageStatusLabel = copy("刷机失败，请重试", "Installation failed; retry");
+          setDeviceStatus("error", copy("刷机失败", "Installation failed"));
           if (isMd5Mismatch(error)) {
             showAlert(copy("安装校验失败，已安全停止。请保持 USB 连接并重试。", "Verification failed and installation stopped safely. Keep USB connected and retry."), "error");
           } else {
@@ -2141,9 +2215,9 @@
         state.monitorActive = elements.monitorToggle.checked;
         if (state.monitorActive) {
           state.counts = null;
-          setStatus(elements.countsStatus, "working", languageText("监视中：请逐一操作控件…", "Monitoring: operate each control…"));
+          setCountsStatus("working", copy("监视中：请逐一操作控件…", "Monitoring: operate each control…"));
         } else {
-          setStatus(elements.countsStatus, "idle", languageText("已停止", "Stopped"));
+          setCountsStatus("idle", copy("已停止", "Stopped"));
         }
         renderControls();
         renderCounts();
