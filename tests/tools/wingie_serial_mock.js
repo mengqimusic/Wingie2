@@ -48,6 +48,7 @@
     mode: {left: 4, right: 3},
     note: {left: 60, right: 72},
     fundamental_hz: {left: 261.626, right: 523.251},
+    midi_rx: 0,
     cave_active_bank: {left: 0, right: 1}
   };
 
@@ -300,6 +301,7 @@
       if (values.mode) Object.assign(status.mode, values.mode);
       if (values.note) Object.assign(status.note, values.note);
       if (values.fundamental_hz) Object.assign(status.fundamental_hz, values.fundamental_hz);
+      if (values.midi_rx !== undefined) status.midi_rx = Number(values.midi_rx);
       if (values.cave_active_bank) Object.assign(status.cave_active_bank, values.cave_active_bank);
     },
     failNext(operation, code = "mock_failure", message = null, field = null) { failure = {operation, code, message, field}; },

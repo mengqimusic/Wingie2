@@ -44,7 +44,7 @@ The repository has two automated test layers. Run them before considering a chan
   ```bash
   g++ -std=c++17 -I. tests/host/<name>_test.cpp -o /tmp/<name>_test && /tmp/<name>_test
   ```
-- **Python tests** (`tests/dsp/`, `tests/tools/`, 147 collected cases: 126 local/Node-VM tests + 21 optional `agent-browser` tests) cover the web config/flasher/prod-test HTML pages, the firmware release toolchain, the mode-filter flash tool, DSP reference models, and Faust source extraction:
+- **Python tests** (`tests/dsp/`, `tests/tools/`, 148 collected cases: 127 local/Node-VM tests + 21 optional `agent-browser` tests) cover the web config/flasher/prod-test HTML pages, the firmware release toolchain, the mode-filter flash tool, DSP reference models, and Faust source extraction:
   ```bash
   python3 -m pytest tests/ -q
   ```

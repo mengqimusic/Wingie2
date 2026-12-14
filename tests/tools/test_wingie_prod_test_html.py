@@ -290,15 +290,18 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             await page.sendMidi();
             assert.strictEqual(page.snapshot().midiSendActive, false);
 
-            // 多次 loadMidi 不应叠加 statechange 监听
-            let stateChangeAdds = 0;
-            let stateChangeRemoves = 0;
-            mock.midiAccess.addEventListener = (t) => { if (t === "statechange") stateChangeAdds += 1; };
-            mock.midiAccess.removeEventListener = (t) => { if (t === "statechange") stateChangeRemoves += 1; };
+            // 多次 loadMidi 不应叠加 statechange 监听，且移除与添加必须是同一函数引用
+            const addedStateListeners = [];
+            const removedStateListeners = [];
+            mock.midiAccess.addEventListener = (t, fn) => { if (t === "statechange") addedStateListeners.push(fn); };
+            mock.midiAccess.removeEventListener = (t, fn) => { if (t === "statechange") removedStateListeners.push(fn); };
             await page.loadMidi();
             await page.loadMidi();
-            assert.strictEqual(stateChangeAdds, 2);
-            assert.strictEqual(stateChangeRemoves, 2);
+            assert.strictEqual(addedStateListeners.length, 2);
+            assert.strictEqual(removedStateListeners.length, 2);
+            assert.strictEqual(typeof addedStateListeners[0], "function");
+            assert.strictEqual(addedStateListeners[0], addedStateListeners[1]);
+            assert.strictEqual(removedStateListeners[1], addedStateListeners[0]);
 
             // 连接 A 机并写入控件计数与 MIDI 测试态
             mock.setDeviceVersion("v1.2.3");
@@ -351,9 +354,10 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             const mock = env.window.__WINGIE_PROD_MOCK__;
             await waitFor(() => page.snapshot().packageReady, "packageReady");
 
-            // B-44: 通过真实 UI 验证单段版本与预发布版本比较（latest 为 v9.9.9-test）
+            // B-44: 通过真实 UI 验证单段版本、预发布版本及前导空白版本比较（latest 为 v9.9.9-test）
             for (const [ver, expectedSubstring] of [
               ["v9.9.9-test", "已是最新"],
+              [" v9.9.9-test ", "已是最新"],
               ["v9.9.9", "更新"],
               ["v10", "更新"],
               ["v9.9.9-rc1", "可更新"],
@@ -389,6 +393,70 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert(secondInterval, "new 600ms arp interval was not created");
             await page.stopArp();
             assert.strictEqual(secondInterval.cleared, true, "arp interval not cleared on stop");
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_disconnect_then_immediate_flash_and_leaked_port_guard(self):
+        # Round 1 复审回归: 点“断开”后立刻点“一键刷入最新固件”必须等在途 disconnectPromise，不撞端口锁；
+        # 存在未释放 leakedPort 时先重试关闭，仍无法释放时直接提示刷新页面而非继续 requestPort
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            env.document.querySelector("#wpt-connect").click();
+            await waitFor(() => page.snapshot().connected, "connected");
+            mock.esptoolLog.length = 0;
+
+            // 自然产线手势：点断开后同 tick 立即点刷机
+            env.document.querySelector("#wpt-disconnect").click();
+            env.document.querySelector("#wpt-flash").click();
+            await waitFor(() => !page.snapshot().busy && mock.snapshot().esptoolLog.filter((e) => e.type === "write").length === 4, "flash after immediate disconnect");
+            const statusText = env.document.querySelector("#wpt-flash-status").textContent;
+            const alertText = env.document.querySelector("#wpt-alert").textContent;
+            assert(statusText.includes("刷机完成"), `expected flash success, got status=${statusText}, alert=${alertText}`);
+            assert(alertText.includes("刷机完成"), `disconnect handler clobbered flash alert: ${alertText}`);
+            assert.strictEqual(mock.snapshot().transportOpen, false);
+
+            // 模拟 port.close() 持续失败留下 leakedPort：flashFirmware 必须拒绝继续 requestPort 并提示刷新页面
+            const realRequestPort = env.window.navigator.serial.requestPort;
+            let requestPortCalls = 0;
+            let rejectClose = true;
+            let origClose = null;
+            env.window.navigator.serial.requestPort = async () => {
+              requestPortCalls += 1;
+              const p = await realRequestPort();
+              if (!origClose) {
+                origClose = p.close.bind(p);
+                p.close = async () => {
+                  if (rejectClose) throw new Error("close stuck");
+                  return origClose();
+                };
+              }
+              return p;
+            };
+            await page.connect();
+            assert.strictEqual(page.snapshot().connected, true);
+            await page.disconnect();
+            const callsBeforeFlash = requestPortCalls;
+            await page.flash();
+            assert.strictEqual(requestPortCalls, callsBeforeFlash, "flash called requestPort while leakedPort remained stuck");
+            assert(env.document.querySelector("#wpt-alert").textContent.includes("串口未能释放"), env.document.querySelector("#wpt-alert").textContent);
+
+            // 当 leakedPort 可恢复关闭后，flashFirmware 应自动关闭并正常刷完 4 段
+            rejectClose = false;
+            mock.esptoolLog.length = 0;
+            await page.flash();
+            assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
+            assert(env.document.querySelector("#wpt-flash-status").textContent.includes("刷机完成"));
           } finally {
             env.cleanup();
           }

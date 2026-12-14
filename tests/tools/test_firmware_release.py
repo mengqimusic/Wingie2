@@ -449,6 +449,26 @@ class FirmwareReleaseTest(unittest.TestCase):
         self.assertEqual(list(latest_dir.glob("*.tmp*")), [])
         self.assertTrue(first.is_dir())
 
+        # 复制中途抛 IOError 时也必须清理已写入的半截 .tmp 文件且保留原 latest/
+        app_source.write_bytes(original)
+        real_copyfile = shutil.copyfile
+
+        def failing_copy(src, dst, *args, **kwargs):
+            Path(dst).write_bytes(b"PARTIAL")
+            if Path(src).name.endswith(".app.bin"):
+                raise OSError("simulated disk full")
+            return real_copyfile(src, dst, *args, **kwargs)
+
+        with mock.patch.object(RELEASE.shutil, "copyfile", side_effect=failing_copy):
+            with self.assertRaises(OSError):
+                RELEASE.publish_latest_dir(second, latest_dir)
+        self.assertEqual(list(latest_dir.glob("*.tmp*")), [])
+        self.assertEqual(list((latest_dir / "vendor").glob("*.tmp*")), [])
+        self.assertEqual(
+            json.loads((latest_dir / "manifest.json").read_text(encoding="utf-8"))["version"],
+            "1.0-test",
+        )
+
     def test_build_manual_html_extracts_version_dynamically(self):
         node = shutil.which("node")
         if not node:
@@ -456,6 +476,10 @@ class FirmwareReleaseTest(unittest.TestCase):
         builder = REPO_ROOT / "Tools/build_manual_html.js"
         source = builder.read_text(encoding="utf-8")
         self.assertNotIn("<title>Wingie2 用户手册 · Manual · v4</title>", source)
+        first_line = (REPO_ROOT / "MANUAL.zh.md").read_text(encoding="utf-8").splitlines()[0]
+        version_match = re.search(r"\b(v\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)\b", first_line)
+        self.assertIsNotNone(version_match, f"expected version in manual heading: {first_line}")
+        expected_version = version_match.group(1)
         script = f"""
         const fs = require("fs");
         const mod = require({json.dumps(str(builder))});
@@ -476,7 +500,7 @@ class FirmwareReleaseTest(unittest.TestCase):
         """
         result = subprocess.run([node, "-e", script], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("OK:v4.30", result.stdout)
+        self.assertIn(f"OK:{expected_version}", result.stdout)
 
 
 if __name__ == "__main__":

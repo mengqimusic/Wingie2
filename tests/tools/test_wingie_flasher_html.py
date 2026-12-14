@@ -351,6 +351,7 @@ class WingieFlasherHtmlTest(unittest.TestCase):
             const detail = env.document.querySelector("#wg-install-detail").textContent;
             assert.strictEqual(detail, "安装中断，请重新连接。", `B-47: installDetail overwritten: ${detail}`);
             assert.strictEqual(page.snapshot().connected, false);
+            assert(!env.document.querySelector("#wg-parts").textContent.includes("正在写入"), "failed part stayed stuck in writing state");
           } finally {
             env.cleanup();
           }

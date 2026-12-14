@@ -718,6 +718,23 @@ class WingieConfigHtmlTest(unittest.TestCase):
             assert.strictEqual(env.document.querySelector("#wg-state-summary").classList.contains("wg-dirty"), false);
             assert.strictEqual(testApi.state().settings, null);
             assert.strictEqual(testApi.state().ratio, null);
+
+            // Round 1 复审回归: 聚焦 Cave/参数输入框期间断连再失焦、或断连态触发 mute change 不得抛 TypeError
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => testApi.state().connected, "reconnect for blur-after-disconnect");
+            testApi.stopPolling();
+            const caveAfter = env.document.querySelector('[data-cave-input="left:0"]');
+            const a3After = env.document.querySelector("#wg-a3");
+            const muteAfter = env.document.querySelector('[data-cave-mute="left:0"]');
+            caveAfter.focus();
+            mock.disconnect();
+            await waitFor(() => !testApi.state().connected && !testApi.state().disconnecting, "transport lost while focused");
+            caveAfter.blur();
+            a3After.blur();
+            assert.strictEqual(testApi.state().edits.size, 0);
+            muteAfter.checked = true;
+            muteAfter.dispatchEvent(new env.window.Event("change", {bubbles: true}));
+            assert.strictEqual(testApi.state().cave.left[0], null);
           } finally {
             env.cleanup();
           }
