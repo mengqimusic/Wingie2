@@ -214,6 +214,142 @@ void testChannelModeAllNotesOffAndResetControllers() {
   assert(state.pitchBendRange(1).semitones == 12);
 }
 
+void testNoteOffAndCc123RetainBendUntilCc121() {
+  // B-42: normal Note Off and standalone CC 123 retain memberBendSemitones on released voices;
+  // Member/Manager CC 121 clears memberBendSemitones across both active and released voices.
+  State state;
+  state.reset();
+  state.configureZone(kLowerZone, kFullZoneMemberCount);
+  state.setPitchBendRange(2, 12, 0);
+  state.setPitchBendRange(1, 2, 0);
+
+  // 1) Note Off -> Member CC 121: released voice keeps bend across Note Off, clears on Member CC 121
+  state.setPitchBend(2, 4096); // ~+6 st
+  state.setPressure(2, 120);
+  state.setTimbre(2, 90);
+  state.setPitchBend(3, 4096); // ~+6 st
+  state.setPressure(3, 100);
+  state.setTimbre(3, 80);
+  assert(state.allocateVoice(0, 2, 69) == 0);
+  assert(state.allocateVoice(1, 3, 72) == 0);
+  const float ch2Bend = state.voices[0][0].memberBendSemitones;
+  const float ch3Bend = state.voices[1][0].memberBendSemitones;
+  assert(fabsf(ch2Bend - 6.0f) < 0.01f);
+  assert(fabsf(ch3Bend - 6.0f) < 0.01f);
+
+  assert(state.releaseVoice(0, 2, 69) == 0);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 2);
+  assert(state.voices[0][0].memberBendSemitones == ch2Bend);
+
+  // Member CC 121 on channel 2 clears released channel 2 voice bend without disturbing channel 3
+  state.resetChannelControllers(2);
+  state.clearChannelMemberBend(2);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 2);
+  assert(state.voices[0][0].memberBendSemitones == 0.0f);
+  assert(state.channels[1].pitchBend == 0);
+  assert(state.pressure(2) == 0 && state.timbre(2) == 0);
+  assert(state.pitchBendRange(2).semitones == 12);
+  assert(state.voices[1][0].active && state.voices[1][0].channel == 3);
+  assert(state.voices[1][0].memberBendSemitones == ch3Bend);
+  assert(state.pressure(3) == 100 && state.timbre(3) == 80);
+
+  // 2) Member CC 123 -> Member CC 121
+  state.setPitchBend(4, -4096); // -6 st
+  assert(state.allocateVoice(0, 4, 60) == 0);
+  const float ch4Bend = state.voices[0][0].memberBendSemitones;
+  assert(fabsf(ch4Bend + 6.0f) < 0.01f);
+
+  state.releaseChannelVoices(4);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 4);
+  assert(state.voices[0][0].memberBendSemitones == ch4Bend);
+
+  state.resetChannelControllers(4);
+  state.clearChannelMemberBend(4);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 4);
+  assert(state.voices[0][0].memberBendSemitones == 0.0f);
+  // Active channel 3 voice still untouched
+  assert(state.voices[1][0].active && state.voices[1][0].memberBendSemitones == ch3Bend);
+
+  // 3) Manager CC 123 -> Manager CC 121 (DAW Panic): standalone CC 123 preserves bend,
+  //    subsequent Manager CC 121 clears all zone voices (both sides, active & released)
+  state.setPitchBend(1, kPitchBendMaximum); // +2 st manager
+  state.setPitchBend(5, 4096);              // ~+6 st
+  assert(state.allocateVoice(0, 5, 64) == 0);
+  const float ch5Bend = state.voices[0][0].memberBendSemitones;
+  assert(fabsf(ch5Bend - 6.0f) < 0.01f);
+
+  state.releaseAllZoneVoices(kLowerZone);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 5);
+  assert(state.voices[0][0].memberBendSemitones == ch5Bend);
+  assert(!state.voices[1][0].active && state.voices[1][0].channel == 3);
+  assert(state.voices[1][0].memberBendSemitones == ch3Bend);
+
+  for (uint8_t c = 1; c <= kChannelCount; c++) {
+    if (state.zoneForChannel(c) == kLowerZone) state.resetChannelControllers(c);
+  }
+  state.clearZoneMemberBend(kLowerZone);
+  assert(state.managerPitchBendSemitones(kLowerZone) == 0.0f);
+  assert(state.pressure(3) == 0 && state.timbre(3) == 0);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 5);
+  assert(state.voices[0][0].memberBendSemitones == 0.0f);
+  assert(!state.voices[1][0].active && state.voices[1][0].channel == 3);
+  assert(state.voices[1][0].memberBendSemitones == 0.0f);
+
+  // 4) Note Off + held voice mix on Manager CC 121: clears both bends while preserving each active flag
+  state.setPitchBend(6, 4096);
+  state.setPitchBend(7, -4096);
+  assert(state.allocateVoice(0, 6, 67) == 0);
+  assert(state.allocateVoice(1, 7, 71) == 0);
+  assert(state.releaseVoice(0, 6, 67) == 0);
+  assert(!state.voices[0][0].active && fabsf(state.voices[0][0].memberBendSemitones - 6.0f) < 0.01f);
+  assert(state.voices[1][0].active && fabsf(state.voices[1][0].memberBendSemitones + 6.0f) < 0.01f);
+  for (uint8_t c = 1; c <= kChannelCount; c++) {
+    if (state.zoneForChannel(c) == kLowerZone) state.resetChannelControllers(c);
+  }
+  state.clearZoneMemberBend(kLowerZone);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 6);
+  assert(state.voices[0][0].memberBendSemitones == 0.0f);
+  assert(state.voices[1][0].active && state.voices[1][0].channel == 7);
+  assert(state.voices[1][0].memberBendSemitones == 0.0f);
+
+  // 5) Held voice stays active & owned on Member CC 121 while its bend clears
+  state.setPitchBend(8, 4096);
+  assert(state.allocateVoice(0, 8, 69) == 0);
+  assert(state.voices[0][0].active && fabsf(state.voices[0][0].memberBendSemitones - 6.0f) < 0.01f);
+  state.clearChannelMemberBend(8);
+  assert(state.voices[0][0].active && state.voices[0][0].channel == 8);
+  assert(state.voices[0][0].memberBendSemitones == 0.0f);
+}
+
+void testClearMemberBendZoneIsolationAndGuards() {
+  State state;
+  state.reset();
+  state.configureZone(kLowerZone, 3);  // Ch1 manager, Ch2-4 members
+  state.configureZone(kUpperZone, 3);  // Ch16 manager, Ch13-15 members
+  state.setPitchBend(2, 4096);
+  state.setPitchBend(15, 4096);
+  assert(state.allocateVoice(0, 2, 60) == 0);
+  assert(state.allocateVoice(1, 15, 72) == 0);
+  assert(state.releaseVoice(0, 2, 60) == 0);
+  assert(state.releaseVoice(1, 15, 72) == 0);
+  const float upperBend = state.voices[1][0].memberBendSemitones;
+  assert(fabsf(upperBend - 24.0f) < 0.01f);
+
+  // Clearing lower zone must not affect upper zone released voice
+  state.clearZoneMemberBend(kLowerZone);
+  assert(state.voices[0][0].memberBendSemitones == 0.0f);
+  assert(state.voices[1][0].memberBendSemitones == upperBend);
+
+  // Out-of-range channel / zone guards are safe no-ops
+  state.clearChannelMemberBend(0);
+  state.clearChannelMemberBend(17);
+  state.clearZoneMemberBend(2);
+  assert(state.voices[1][0].memberBendSemitones == upperBend);
+
+  state.clearZoneMemberBend(kUpperZone);
+  assert(state.voices[1][0].memberBendSemitones == 0.0f);
+}
+
 int main() {
   testFullZoneClaimsAllChannels();
   testEmptyZoneClaimsNothing();
@@ -226,5 +362,7 @@ int main() {
   testClearInactiveChannelOwnershipOnReuse();
   testNrpnClearsSelectedRpn();
   testChannelModeAllNotesOffAndResetControllers();
+  testNoteOffAndCc123RetainBendUntilCc121();
+  testClearMemberBendZoneIsolationAndGuards();
   return 0;
 }

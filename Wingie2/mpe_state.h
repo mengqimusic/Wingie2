@@ -341,6 +341,34 @@ struct State {
     }
   }
 
+  // CC 121 (Reset All Controllers) on Member：清零指定通道双侧全部声部（含已释放声部）的成员弯音，
+  // 保留 active 与归属通道，避免破坏活跃声部或已释放声部的 Manager 弯音与表情源（B-42）。
+  void clearChannelMemberBend(uint8_t channel) {
+    if (channel < 1 || channel > kChannelCount) return;
+    for (uint8_t side = 0; side < kSideCount; side++) {
+      for (uint8_t voice = 0; voice < kVoiceCount; voice++) {
+        VoiceState &state = voices[side][voice];
+        if (state.channel == channel) {
+          state.memberBendSemitones = 0.0f;
+        }
+      }
+    }
+  }
+
+  // CC 121 (Reset All Controllers) on Manager：清零指定 Zone 内双侧全部声部（含已释放声部）的成员弯音，
+  // 保留 active 与归属通道（B-42）。
+  void clearZoneMemberBend(uint8_t zone) {
+    if (!zoneIsActive(zone)) return;
+    for (uint8_t side = 0; side < kSideCount; side++) {
+      for (uint8_t voice = 0; voice < kVoiceCount; voice++) {
+        VoiceState &state = voices[side][voice];
+        if (zoneForChannel(state.channel) == static_cast<int8_t>(zone)) {
+          state.memberBendSemitones = 0.0f;
+        }
+      }
+    }
+  }
+
   void clearVoiceOwnership(uint8_t side) {
     if (side >= kSideCount) return;
     for (uint8_t voice = 0; voice < kVoiceCount; voice++) {

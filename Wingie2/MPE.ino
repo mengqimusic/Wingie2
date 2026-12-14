@@ -622,19 +622,45 @@ bool handle_channel_mode_cc(byte channel, byte number) {
   if (number == 121) {
     if (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone) {
       if (mpe_state.channelIsManager(channel)) {
+        bool clearCaveDecay[2] = {false, false};
         taskENTER_CRITICAL(&g_deviceMux);
         for (byte c = 1; c <= wingie_mpe::kChannelCount; c++) {
           if (mpe_state.zoneForChannel(c) == wingie_mpe::kLowerZone) {
             mpe_state.resetChannelControllers(c);
           }
         }
+        mpe_state.clearZoneMemberBend(wingie_mpe::kLowerZone);
+        for (byte ch = 0; ch < 2; ch++) {
+          if (mpe_state.zoneForChannel(mpeMonoState[ch].channel) == wingie_mpe::kLowerZone) {
+            mpeMonoState[ch].memberBendSemitones = 0.0f;
+          }
+          if (Mode[ch] == CAVE_MODE) {
+            for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
+              if (decay_boost_seconds[ch][voice] != 0.0f) {
+                decay_boost_seconds[ch][voice] = 0.0f;
+                clearCaveDecay[ch] = true;
+              }
+            }
+            if (clearCaveDecay[ch]) decay_write_seq[ch]++;
+          }
+        }
         taskEXIT_CRITICAL(&g_deviceMux);
-        refresh_mpe_zone_pitch();
+        for (byte ch = 0; ch < 2; ch++) {
+          if (clearCaveDecay[ch]) flush_effective_decay(ch);
+          refresh_side_pitch(ch);
+        }
       } else {
         taskENTER_CRITICAL(&g_deviceMux);
         mpe_state.resetChannelControllers(channel);
+        mpe_state.clearChannelMemberBend(channel);
+        for (byte ch = 0; ch < 2; ch++) {
+          if (mpeMonoState[ch].channel == channel) {
+            mpeMonoState[ch].memberBendSemitones = 0.0f;
+          }
+        }
         taskEXIT_CRITICAL(&g_deviceMux);
-        refresh_mpe_member_pitch(channel);
+        refresh_side_pitch(0);
+        refresh_side_pitch(1);
       }
       return true;
     }
