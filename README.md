@@ -90,8 +90,7 @@ Manager Pitch Bend/CC 全局（两侧），Member Pitch Bend 逐音；此时常�
 13–16 控制 CC 均被 Zone 接管（调律用逐音 Pitch Bend，Cave/全局设置走网页）。开关是 Zone
 唯一权威：MCM（RPN 6）仅在开启时可调整 Zone，关闭时被忽略。RPN 0 支持 Manager/Member
 弯音量程（默认 ±2 / ±48）。MPE 来源可在 Note On 前发送逐音 Pitch Bend 实现外部
-alternate tuning，详见 [`MPE.md`](MPE.md) 与 [`ALT_TUNING.md`](ALT_TUNING.md)。当前实现
-范围是 Zone、逐音 ownership、Pitch Bend，以及 Channel Pressure（0xD0）衰减（复音、比例模式每音最多 2 秒、一侧最多 6 秒；琴弦、音块与常规整侧单音 6 秒）；CC 74 不映射。
+alternate tuning，详见 [`MPE.md`](MPE.md) 与 [`ALT_TUNING.md`](ALT_TUNING.md)。Channel Pressure（0xD0）和 CC 74 各负责 0–254 线性压力行程的一半，用来拉长衰减时间（复音、比例模式每音最多 +2 秒、一侧最多 +6 秒；琴弦、音块与常规整侧单音最多 +6 秒）；其余 CC 不映射。
 
 MPE is controlled by a switch in the USB configuration page (config schema 6, factory default
 off, persisted in flash). Off: no zone — Channels 1–16 all follow the configurable conventional
@@ -165,7 +164,7 @@ A .bat file of identical functions can be created for Windows.
 ![c1](https://user-images.githubusercontent.com/4593629/158773019-20344ef1-9385-4675-83df-5215cc4624f3.jpg)
 ![c2](https://user-images.githubusercontent.com/4593629/158773026-535a0e4e-a833-4929-b494-8c8754f4ec60.jpg)
 
-3. 在 Arduino 软件中，打开菜单 工具-开发版-开发板管理器，搜索 ESP32 并安装。安装完毕之后选择 ESP32 Dev Module
+3. 在 Arduino 软件中，打开菜单 工具-开发版-开发板管理器，搜索 ESP32 并安装 **2.0.4** 版本（2.0.5 与 3.x 核心不兼容）。安装完毕之后选择 ESP32 Dev Module
 
 ![c3](https://user-images.githubusercontent.com/4593629/158773034-031a8ea6-4bb5-45df-b1db-b1e0d5831ea9.jpg)
 ![c4](https://user-images.githubusercontent.com/4593629/158773127-2696f499-18b2-4192-ad1d-3f975e0981c3.jpg)
@@ -200,7 +199,7 @@ A .bat file of identical functions can be created for Windows.
 ![c5](https://user-images.githubusercontent.com/4593629/158773259-5106c61e-e7c4-4058-86ce-c3d557acafad.jpg)
 ![c6](https://user-images.githubusercontent.com/4593629/158773832-44c7d6b6-0509-4fd3-877c-ded94093ca39.jpg)
 
-6. Open Wingie2.ino. Choose port (on macOS, is should be named cu.usbserial-xxxxx or cu.SLAB_USBtoUART; on Windows, it will probably be named COMxxx). click menu Tools->Upload Speed, change it to 51200, hit upload
+6. Open Wingie2.ino. Choose port (on macOS, it should be named cu.usbserial-xxxxx or cu.SLAB_USBtoUART; on Windows, it will probably be named COMxxx). Click menu Tools->Upload Speed, change it to 460800, hit upload
 
 ---
 

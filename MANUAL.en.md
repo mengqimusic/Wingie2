@@ -92,7 +92,7 @@ Ratio Mode is the fifth mode, new in v4. Unlike Poly/String/Bar, which stack by 
 
 - **3-voice polyphony**: The 9 resonators are divided into three Voices (Voice 1 uses resonators 1/2/3, Voice 2 uses 4/5/6, Voice 3 uses 7/8/9). Each note press occupies one voice; when all three are active, the oldest is replaced.
 - **Shared ratio profile**: Both channels share the same 9 ratios; only the fundamental (octave) differs. Factory ratios are 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 / 9.
-- **Ratio range**: 0.125 to 32.0, step 0.001. Frequencies are clamped to 16.00–16000.00 Hz. Ratios are adjusted via [USB Web Configuration](#9-usb-web-configuration) or MIDI.
+- **Ratio range**: 0.125 to 32.0, step 0.001. Frequencies are clamped to 16.00–16000.00 Hz. Ratios are adjusted via [USB Web Configuration](#9-usb-web-configuration).
 
 There are three ways to enter Ratio Mode:
 
@@ -122,11 +122,11 @@ In String and Bar modes, the sequence advances each time the input volume exceed
 - Right channel sequencer threshold
 - Left channel sequencer threshold
 
-**Setting on the panel**: Hold the Mode button for the corresponding channel, then press a note button to select the threshold. The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.
+**Setting on the panel**: Hold the **left** Mode button, then press a note button on the left or right keyboard to set that channel's threshold (left keyboard sets left threshold, right keyboard sets right threshold). The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.
 
 ![Sequencer threshold panel operations](img/seq_threshold.jpg)
 
-Thresholds can also be set via MIDI CC or [USB Web Configuration](#9-usb-web-configuration) (the "Input Threshold" fields).
+Thresholds can also be set via [USB Web Configuration](#9-usb-web-configuration) (the "Input Threshold" fields).
 
 ## 7. Pre and Post Clip Gain
 
@@ -135,13 +135,13 @@ The clipper's pre-gain and post-gain can be adjusted independently:
 - **Post gain**: resonator volume
 - **Pre gain**: adjusts saturation
 
-**Setting on the panel**: Hold the Mode button for the corresponding channel, then press a note button to select the gain. The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.
+**Setting on the panel**: Hold the **right** Mode button, then press a note button on the left or right keyboard to set the gain (left keyboard sets pre gain, right keyboard sets post gain). The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.
 
 ![Pre and post clip gain panel operations](img/clip_gain.jpg)
 
 Adjust the pre gain for the desired tone, then adjust the post gain for a comfortable dry/wet control response.
 
-Gain can also be set via MIDI CC or [USB Web Configuration](#9-usb-web-configuration).
+Gain can also be set via [USB Web Configuration](#9-usb-web-configuration).
 
 ## 8. MIDI Channels and Control Messages
 

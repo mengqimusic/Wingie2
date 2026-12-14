@@ -40,16 +40,15 @@ There is no enforced formatter. Match the surrounding file: Arduino tabs general
 
 The repository has two automated test layers. Run them before considering a change verified:
 
-- **Host unit tests** (`tests/host/*.cpp`, 4 files) cover the header-only modules `tap_sequence.h`, `mpe_state.h`, `config_profiles.h`, and `serial_config_protocol.h`. These headers are intentionally Arduino-free (only standard C headers), so compile each test directly:
+- **Host unit tests** (`tests/host/*_test.cpp`, 6 files: `tap_sequence_test.cpp`, `mpe_state_test.cpp`, `config_profiles_test.cpp`, `serial_config_protocol_test.cpp`, `serial_response_test.cpp`, `decay_expression_test.cpp`) cover the Arduino-free headers `tap_sequence.h`, `mpe_state.h`, `config_profiles.h`, `serial_config_protocol.h`, `serial_response.h`, and `decay_expression.h`. Compile each test directly:
   ```bash
   g++ -std=c++17 -I. tests/host/<name>_test.cpp -o /tmp/<name>_test && /tmp/<name>_test
   ```
-- **Python tests** (`tests/dsp/`, `tests/tools/`, 89 cases total) cover the web config/flasher HTML pages, the firmware release toolchain, the mode-filter flash tool, DSP reference models, and Faust source extraction:
+- **Python tests** (`tests/dsp/`, `tests/tools/`, 147 collected cases: 126 local/Node-VM tests + 21 optional `agent-browser` tests) cover the web config/flasher/prod-test HTML pages, the firmware release toolchain, the mode-filter flash tool, DSP reference models, and Faust source extraction:
   ```bash
   python3 -m pytest tests/ -q
   ```
-
-There is no CI runner, no `conftest.py`, and no coverage threshold; tests run locally only. The Faust-generated DSP core (`Wingie2/Wingie2.cpp`) and the main firmware control flow (`Wingie2.ino`, `control.ino`, `MIDI.ino`, `MPE.ino`, `serial_config.ino`) have no host-level tests and rely on compile + hardware validation.
+- **Unified test runner & CI**: `./run_tests.sh` runs all 6 host C++ tests, `pytest`, and (when `agent-browser` is installed) `tests/tools/wingie_config_browser_test.sh`. GitHub Actions runs the host C++ and Python/Node test suites on push/PR to `main` via `.github/workflows/tests.yml`. There is no `conftest.py` and no coverage threshold. The Faust-generated DSP core (`Wingie2/Wingie2.cpp`) and the main firmware control flow (`Wingie2.ino`, `control.ino`, `MIDI.ino`, `MPE.ino`, `serial_config.ino`) have no host-level tests and rely on compile + hardware validation.
 
 Every firmware change must additionally pass the full Arduino CLI compile above. Hardware-facing changes also require a Wingie2 smoke test covering the affected audio channel, MIDI messages, I2C controls, tuning mode, or saved Preferences. Report compilation and physical-device validation separately; a successful build does not prove hardware behavior.
 
