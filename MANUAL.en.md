@@ -402,7 +402,7 @@ Thanks to Roy Parvin for writing the English introduction and proofreading the m
 
 Changes in **v4.31** compared to v4.30:
 
-- Broad stability and playability fixes: resolves the ~13.5h uptime noise burst, power-on pop and stray right-LED flash, mode-switch ducking, Cave multi-key tuning runaway, alternate-tuning reboot overwriting custom Caves, and left high-bank voice 7 octave drop; locks MPE to all 16 channels, adds CC 123 / CC 121 reset support, fixes MPE decay glitches, adds white/red save blink, and improves web configuration and multi-unit flashing.
+- Fixes multiple audio, alternate-tuning/Cave persistence, key, and MPE decay issues, and removes the power-on pop; MPE now stays locked to all 16 channels and adds CC 123 / CC 121 reset support.
 
 Changes in **v4.30** compared to v4.20:
 

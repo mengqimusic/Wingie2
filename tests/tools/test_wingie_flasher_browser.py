@@ -171,7 +171,7 @@ class WingieFlasherBrowserTest(unittest.TestCase):
                       const chinese = [
                         "更新内容",
                         "操作说明",
-                        "全机稳定性与手感大修：修复连续开机约 13.5 小时突发爆音",
+                        "修复多处音频、替代律制与山洞存储、按键及 MPE 衰减问题，消除上电杂音",
                         "银色 Wingie2 需要使用 USB A–C 线",
                         "连接 Wingie2，并关闭串口监视器、配置页等占用串口的软件",
                         "连接 Wingie2"
@@ -180,7 +180,7 @@ class WingieFlasherBrowserTest(unittest.TestCase):
                         if (!visible.includes(text)) throw new Error(`Missing Chinese copy: ${text}`);
                       });
                       // English must not be visible until toggled.
-                      const english = ["Changelog", "Instructions", "Broad stability and playability fixes:"];
+                      const english = ["Changelog", "Instructions", "Fixes multiple audio, alternate-tuning/Cave persistence"];
                       english.forEach(text => {
                         if (visible.includes(text)) throw new Error(`English leaked before toggle: ${text}`);
                       });
@@ -224,7 +224,7 @@ class WingieFlasherBrowserTest(unittest.TestCase):
                       const english = [
                         "Changelog",
                         "Instructions",
-                        "Broad stability and playability fixes: resolves the ~13.5h uptime noise burst",
+                        "Fixes multiple audio, alternate-tuning/Cave persistence, key, and MPE decay issues",
                         "Silver Wingie2 units require a USB-A-to-USB-C cable",
                         "Connect Wingie2, and close serial monitors",
                         "Connect Wingie2"
