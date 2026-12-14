@@ -1,4 +1,5 @@
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 import re
 import shutil
@@ -9,6 +10,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HTML_PATH = REPO_ROOT / "Tools/wingie_prod_test.html"
 MOCK_PATH = REPO_ROOT / "tests/tools/wingie_prod_mock.js"
+SHIM_PATH = REPO_ROOT / "tests/tools/node_dom_shim.js"
 
 
 class DocumentParser(HTMLParser):
@@ -193,6 +195,7 @@ class WingieProdTestHtmlTest(unittest.TestCase):
         for command, source in (
             ([node, "--check", "-"], match.group(1)),
             ([node, "--check", str(MOCK_PATH)], None),
+            ([node, "--check", str(SHIM_PATH)], None),
         ):
             result = subprocess.run(
                 command,
@@ -201,6 +204,195 @@ class WingieProdTestHtmlTest(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _run_node(self, body):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = f"""
+        const assert = require("assert");
+        const {{loadPageInNode}} = require({json.dumps(str(SHIM_PATH))});
+        const HTML_PATH = {json.dumps(str(HTML_PATH))};
+        const MOCK_PATH = {json.dumps(str(MOCK_PATH))};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const waitFor = async (fn, label, timeout = 3000) => {{
+          const start = Date.now();
+          while (!fn()) {{
+            if (Date.now() - start > timeout) throw new Error("Timeout: " + label);
+            await sleep(10);
+          }}
+        }};
+        (async () => {{
+        {body}
+        }})().catch((err) => {{
+          console.error(err && err.stack ? err.stack : err);
+          process.exit(1);
+        }});
+        """
+        result = subprocess.run([node, "-e", script], text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_runtime_flash_failure_releases_port_and_classifies_wrong_chip(self):
+        # B-23 + B-43: 刷机失败必须释放 transport 端口锁；错误芯片不得落入按住 BOOT 引导
+        self._run_node("""
+          for (const [scenario, expectedAlert, forbidBoot] of [
+            ["wrong-chip", "错误芯片", true],
+            ["boot-fail", "无法进入安装模式", false],
+            ["md5-mismatch-once", "校验失败", false],
+            ["write-fail-once", "无法进入安装模式", false]
+          ]) {
+            const env = loadPageInNode({
+              htmlPath: HTML_PATH,
+              mockPath: MOCK_PATH,
+              url: `https://wingie.test/wingie_prod_test.html?scenario=${scenario}`
+            });
+            try {
+              const page = env.window.__WINGIE_PROD_PAGE__;
+              const mock = env.window.__WINGIE_PROD_MOCK__;
+              await waitFor(() => page.snapshot().packageReady, "packageReady");
+              await page.flash();
+              const statusText = env.document.querySelector("#wpt-flash-status").textContent;
+              const alertText = env.document.querySelector("#wpt-alert").textContent;
+              assert(statusText.includes("刷机失败"), `${scenario}: bad status ${statusText}`);
+              assert(alertText.includes(expectedAlert), `${scenario}: bad alert ${alertText}`);
+              if (forbidBoot) assert(!alertText.includes("BOOT"), `wrong-chip misled to BOOT: ${alertText}`);
+              assert.strictEqual(mock.snapshot().transportOpen, false, `${scenario}: transport leaked`);
+              assert(mock.snapshot().transportDisconnects >= 1, `${scenario}: disconnect not called`);
+              // 释放后应可立即重连设备（不再报端口占用）
+              env.setUrl("https://wingie.test/wingie_prod_test.html?scenario=current");
+              await page.connect();
+              assert.strictEqual(page.snapshot().connected, true, `${scenario}: reconnect failed after release`);
+              await page.disconnect();
+            } finally {
+              env.cleanup();
+            }
+          }
+        """)
+
+    def test_runtime_disconnect_clears_state_and_midi_send_requires_connection(self):
+        # B-25 + B-47: 断连清空设备级状态杜绝换机假通过；未连接禁用发送按钮；初始 progressLabel 非空；语言键统一 wg-lang
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            storage: {"wpt-lang": "zh"},
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+            assert.strictEqual(env.document.querySelector("#wpt-progress-label").textContent, "待机");
+
+            // 未连接时加载 MIDI 设备，发送按钮仍必须禁用且 sendMidi 不应卡死
+            await page.loadMidi();
+            assert.strictEqual(env.document.querySelector("#wpt-midi-send").disabled, true);
+            await page.sendMidi();
+            assert.strictEqual(page.snapshot().midiSendActive, false);
+
+            // 多次 loadMidi 不应叠加 statechange 监听
+            let stateChangeAdds = 0;
+            let stateChangeRemoves = 0;
+            mock.midiAccess.addEventListener = (t) => { if (t === "statechange") stateChangeAdds += 1; };
+            mock.midiAccess.removeEventListener = (t) => { if (t === "statechange") stateChangeRemoves += 1; };
+            await page.loadMidi();
+            await page.loadMidi();
+            assert.strictEqual(stateChangeAdds, 2);
+            assert.strictEqual(stateChangeRemoves, 2);
+
+            // 连接 A 机并写入控件计数与 MIDI 测试态
+            mock.setDeviceVersion("v1.2.3");
+            await page.connect();
+            assert.strictEqual(env.document.querySelector("#wpt-midi-send").disabled, false);
+            page.setMonitor(true);
+            mock.setCounts({key: {left: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, pot: [1, 0, 0]});
+            mock.setMidi({midiRx: 5, note: {left: 64, right: 67}});
+            await page.pollTick();
+            assert.strictEqual(env.document.querySelector('[data-control="key:0:0"]').dataset.state, "pass");
+            page.startMidiTest();
+            assert.strictEqual(page.snapshot().midiTestActive, true);
+
+            // 断开后全部设备级测试状态与 UI 必须复位
+            await page.disconnect();
+            const snap = page.snapshot();
+            assert.strictEqual(snap.connected, false);
+            assert.strictEqual(snap.deviceVersion, null);
+            assert.strictEqual(snap.counts, null);
+            assert.strictEqual(snap.monitorActive, false);
+            assert.strictEqual(snap.midiRx, 0);
+            assert.strictEqual(snap.midiTestActive, false);
+            assert.strictEqual(snap.midiTestPassed, false);
+            assert.strictEqual(snap.midiSendActive, false);
+            assert.strictEqual(env.document.querySelector("#wpt-monitor-toggle").checked, false);
+            assert.strictEqual(env.document.querySelector("#wpt-device-version").textContent, "—");
+            assert.strictEqual(env.document.querySelector('[data-control="key:0:0"]').dataset.state, "fail");
+            assert.strictEqual(env.document.querySelector('[data-control="key:0:0"] .wpt-cell-count').textContent, "0");
+            assert.strictEqual(env.document.querySelector("#wpt-midi-send").disabled, true);
+
+            // 切换语言写 wg-lang 并清旧 wpt-lang
+            env.document.querySelector("#wpt-language").click();
+            assert.strictEqual(env.localStorage.getItem("wg-lang"), "en");
+            assert.strictEqual(env.localStorage.getItem("wpt-lang"), null);
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_version_compare_and_audio_arp_speed_and_mic_cleanup(self):
+        # B-44 + B-45 + B-46: 单段/预发布版本比较；Arp 速度滑块即时重建 timer；getUserMedia 停掉麦克风 track
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            // B-44: 通过真实 UI 验证单段版本与预发布版本比较（latest 为 v9.9.9-test）
+            for (const [ver, expectedSubstring] of [
+              ["v9.9.9-test", "已是最新"],
+              ["v9.9.9", "更新"],
+              ["v10", "更新"],
+              ["v9.9.9-rc1", "可更新"],
+              ["v4", "可更新"],
+              ["dev", "可更新"]
+            ]) {
+              mock.setDeviceVersion(ver);
+              await page.connect();
+              const status = env.document.querySelector("#wpt-version-status").textContent;
+              assert(status.includes(expectedSubstring), `${ver} vs v9.9.9-test -> expected "${expectedSubstring}", got "${status}"`);
+              await page.disconnect();
+            }
+
+            // B-46: loadAudio 调用 getUserMedia 后必须立即 stop() track
+            mock.audio.events.length = 0;
+            await page.loadAudio();
+            assert(mock.audio.events.some((e) => e.type === "getusermedia"), "getUserMedia not called");
+            assert(mock.audio.events.some((e) => e.type === "track-stop"), "MediaStream track was leaked");
+
+            // B-45: Arp 播放期间拖动速度滑块立即重建 interval
+            const speed = env.document.querySelector("#wpt-audio-speed");
+            speed.value = "250";
+            env.intervalLog.length = 0;
+            await page.startArp();
+            assert.strictEqual(page.snapshot().audioPlaying, true);
+            const firstInterval = env.intervalLog.find((item) => item.ms === 250);
+            assert(firstInterval && !firstInterval.cleared, "initial 250ms arp interval missing");
+            speed.value = "600";
+            speed.dispatchEvent(new env.window.Event("input", {bubbles: true}));
+            assert.strictEqual(env.document.querySelector("#wpt-audio-speed-value").textContent, "600");
+            assert.strictEqual(firstInterval.cleared, true, "old arp interval was not cleared");
+            const secondInterval = env.intervalLog.find((item) => item.ms === 600 && !item.cleared);
+            assert(secondInterval, "new 600ms arp interval was not created");
+            await page.stopArp();
+            assert.strictEqual(secondInterval.cleared, true, "arp interval not cleared on stop");
+          } finally {
+            env.cleanup();
+          }
+        """)
 
 
 if __name__ == "__main__":

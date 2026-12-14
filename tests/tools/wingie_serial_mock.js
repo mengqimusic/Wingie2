@@ -1,6 +1,17 @@
 (() => {
   "use strict";
 
+  try {
+    if (typeof localStorage !== "undefined" && !localStorage.getItem("wg-lang")) {
+      localStorage.setItem("wg-lang", "zh");
+    }
+  } catch (_) {}
+  try {
+    if (typeof navigator !== "undefined") {
+      Object.defineProperty(navigator, "language", {configurable: true, value: "zh-CN"});
+    }
+  } catch (_) {}
+
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const factoryRatios = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -19,7 +30,7 @@
   let legacyFirmware = false;
 
   const settings = {
-    source: "startup",
+    source: "mic",
     left: {mode: 4, mix: 0.25, decay: 4.5, volume: 0.5, threshold: 0.165},
     right: {mode: 3, mix: 0.75, decay: 5.5, volume: 0.6, threshold: 0.2475},
     shared: {
@@ -111,32 +122,35 @@
 
   function setParameter(request) {
     const spec = parameterSpec(request.target, request.name);
-    if (!spec) return {v: 1, id: request.id, ok: false, error: {code: "invalid_param", field: "name"}};
+    if (!spec) return {v: 1, id: request.id, ok: false, error: {code: "invalid_parameter", field: request.name}};
     const value = canonicalize(request.value, spec[0], spec[1], spec[2]);
     const previousTuning = settings.shared.tuning;
     if (request.target === "shared" && request.name.startsWith("midi_")) settings.shared.midi[request.name.slice(5)] = value;
+    else if (request.target === "shared" && (request.name === "mpe_enabled" || request.name === "line_input_mono")) settings.shared[request.name] = Boolean(value);
     else settings[request.target][request.name] = value;
-    settings.source = "web";
     if (spec[3]) settingsDirty = true;
     const cavesChanged = request.target === "shared" &&
       ((request.name === "tuning" && value !== previousTuning) ||
        (request.name === "a3_hz" && settings.shared.tuning >= 0));
     if (cavesChanged) retuneCaves();
-    return {v: 1, id: request.id, ok: true, op: "set_param", target: request.target, name: request.name, value, dirty: settingsDirty, caves_changed: cavesChanged};
+    return {v: 1, id: request.id, ok: true, op: "set_param", value, dirty: settingsDirty, caves_changed: cavesChanged};
   }
 
   function failIfRequested(request) {
     if (!failure || failure.operation !== request.op) return null;
-    const code = failure.code;
+    const {code, field, message} = failure;
     failure = null;
-    return {v: 1, id: request.id, ok: false, error: {code}};
+    const error = {code};
+    if (field) error.field = field;
+    if (message) error.message = message;
+    return {v: 1, id: request.id, ok: false, error};
   }
 
   function responseFor(request) {
     const failed = failIfRequested(request);
     if (failed) return failed;
     if (request.op === "hello") {
-      return {v: 1, id: request.id, ok: true, op: "hello", device: "Wingie2", capabilities: ["ratio_mode", "cave_config", "settings", "mpe"], config_schema: 6, transport: {baud: 115200, max_frame: 1024}};
+      return {v: 1, id: request.id, ok: true, op: "hello", device: "Wingie2", firmware: "v4.30", capabilities: ["settings", "ratio_mode", "cave_config", "mpe"], config_schema: 6, transport: {baud: 115200, max_frame: 1024}};
     }
     if (request.op === "get_settings") {
       const dirtyAll = settingsDirty || ratioDirty ||
@@ -171,7 +185,7 @@
       const bank = cave[request.side] && cave[request.side][request.bank];
       if (!bank) return {v: 1, id: request.id, ok: false, error: {code: "invalid_cave_bank"}};
       if (Number(request.expected_revision) !== bank.revision) return {v: 1, id: request.id, ok: false, error: {code: "revision_conflict", field: "expected_revision"}};
-      if (!Array.isArray(request.frequencies) || request.frequencies.length !== 9 || !Array.isArray(request.mute) || request.mute.length !== 9) return {v: 1, id: request.id, ok: false, error: {code: "invalid_cave"}};
+      if (!Array.isArray(request.frequencies) || request.frequencies.length !== 9 || !Array.isArray(request.mute) || request.mute.length !== 9) return {v: 1, id: request.id, ok: false, error: {code: "invalid_cave_bank", field: "frequencies"}};
       bank.frequencies = request.frequencies.map((value) => canonicalize(value, 16, 16000, 0.01));
       bank.mute = request.mute.map(Boolean);
       bank.revision += 1;
@@ -288,7 +302,14 @@
       if (values.fundamental_hz) Object.assign(status.fundamental_hz, values.fundamental_hz);
       if (values.cave_active_bank) Object.assign(status.cave_active_bank, values.cave_active_bank);
     },
-    failNext(operation, code = "mock_failure") { failure = {operation, code}; },
+    failNext(operation, code = "mock_failure", message = null, field = null) { failure = {operation, code, message, field}; },
+    // 模拟面板双键保存：清空所有 dirty 标志，但不递增 ratio/cave revision（与固件 save_all_preferences 一致）
+    hardwareSave() {
+      saveCount += 1;
+      settingsDirty = false;
+      ratioDirty = false;
+      for (const side of ["left", "right"]) for (const bank of cave[side]) bank.dirty = false;
+    },
     // 模拟固件启动期丢帧：收到该操作后不回任何应答（一次性），页面请求将按真实超时路径走
     swallowNext(operation) { silence = {operation}; },
     setResponseDelay(milliseconds) { responseDelay = Math.max(0, Number(milliseconds) || 0); },

@@ -1,4 +1,5 @@
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 import re
 import shutil
@@ -9,6 +10,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HTML_PATH = REPO_ROOT / "Tools/wingie_flasher.html"
 MOCK_PATH = REPO_ROOT / "tests/tools/wingie_flasher_mock.js"
+SHIM_PATH = REPO_ROOT / "tests/tools/node_dom_shim.js"
 
 
 class DocumentParser(HTMLParser):
@@ -269,6 +271,117 @@ class WingieFlasherHtmlTest(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(result.returncode, 0, f"{label}: {result.stderr}")
+
+    def _run_node(self, body):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = f"""
+        const assert = require("assert");
+        const {{loadPageInNode}} = require({json.dumps(str(SHIM_PATH))});
+        const HTML_PATH = {json.dumps(str(HTML_PATH))};
+        const MOCK_PATH = {json.dumps(str(MOCK_PATH))};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const waitFor = async (fn, label, timeout = 3000) => {{
+          const start = Date.now();
+          while (!fn()) {{
+            if (Date.now() - start > timeout) throw new Error("Timeout: " + label);
+            await sleep(10);
+          }}
+        }};
+        (async () => {{
+        {body}
+        }})().catch((err) => {{
+          console.error(err && err.stack ? err.stack : err);
+          process.exit(1);
+        }});
+        """
+        result = subprocess.run([node, "-e", script], text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_runtime_reconnect_after_completion_flashes_second_device(self):
+        # B-28: 首台刷机完成后不刷新页面再连第二台，必须复位 completed/resumeIndex 且安装按钮可用
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_flasher.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_FLASH_PAGE__;
+            const mock = env.window.__WINGIE_FLASH_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            await page.connect();
+            await page.flash();
+            assert.strictEqual(page.snapshot().completed, true);
+            assert.strictEqual(page.snapshot().resumeIndex, 4);
+            assert.strictEqual(env.document.querySelector("#wg-connect").disabled, false);
+
+            // 接入第二台设备重新连接
+            await page.connect();
+            assert.strictEqual(page.snapshot().connected, true);
+            assert.strictEqual(page.snapshot().completed, false, "B-28: completed was not reset on reconnect");
+            assert.strictEqual(page.snapshot().resumeIndex, 0, "B-28: resumeIndex was not reset on reconnect");
+            assert.strictEqual(env.document.querySelector("#wg-flash").disabled, false, "B-28: flash button stayed disabled");
+
+            // 第二台可完整写入 4 段镜像
+            await page.flash();
+            assert.strictEqual(page.snapshot().completed, true);
+            const writes = Array.from(mock.snapshot().log.filter((e) => e.type === "write"), (e) => e.address);
+            assert.deepStrictEqual(writes, [0x1000, 0x8000, 0xe000, 0x10000, 0x1000, 0x8000, 0xe000, 0x10000]);
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_interruption_message_preserved_and_prepare_busy_and_reload_label(self):
+        # B-47: 非 MD5 中断文案不被 disconnectDevice 覆盖；prepareFirmware 置 busy；提示与按钮“重新检查”一致
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_flasher.html?scenario=write-fail-once"
+          });
+          try {
+            const page = env.window.__WINGIE_FLASH_PAGE__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+            await page.connect();
+            await page.flash();
+            const detail = env.document.querySelector("#wg-install-detail").textContent;
+            assert.strictEqual(detail, "安装中断，请重新连接。", `B-47: installDetail overwritten: ${detail}`);
+            assert.strictEqual(page.snapshot().connected, false);
+          } finally {
+            env.cleanup();
+          }
+
+          // prepareFirmware 置 busy 且失败提示与按钮文字“重新检查”一致
+          let releaseFetch;
+          const env2 = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_flasher.html?scenario=current",
+            beforePage(sandbox) {
+              sandbox.fetch = () => new Promise((_, reject) => {
+                releaseFetch = () => reject(new Error("offline"));
+              });
+            }
+          });
+          try {
+            const page = env2.window.__WINGIE_FLASH_PAGE__;
+            assert.strictEqual(page.snapshot().busy, true, "B-47: prepareFirmware did not set busy");
+            assert(!env2.document.querySelector("#wg-parts").textContent.includes("正在写入"), "B-47: prepareFirmware marked part as writing");
+            releaseFetch();
+            await waitFor(() => !page.snapshot().busy, "prepare failure settled");
+            const alertText = env2.document.querySelector("#wg-alert").textContent;
+            const reloadBtn = env2.document.querySelector("#wg-reload").textContent;
+            assert.strictEqual(reloadBtn, "重新检查");
+            assert(alertText.includes("重新检查"), `B-47: alert did not match reload button: ${alertText}`);
+            assert(!alertText.includes("重新加载"), `B-47: stale label still in alert: ${alertText}`);
+          } finally {
+            env2.cleanup();
+          }
+        """)
 
 
 if __name__ == "__main__":

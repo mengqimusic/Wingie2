@@ -34,6 +34,21 @@ else
 fi
 
 echo ""
+echo "=== 配置页浏览器测试 (tests/tools/wingie_config_browser_test.sh) ==="
+if [ "$#" -gt 0 ]; then
+  echo "  SKIP  已传入 pytest 过滤参数，跳过浏览器脚本"
+elif command -v agent-browser >/dev/null 2>&1; then
+  if bash tests/tools/wingie_config_browser_test.sh; then
+    echo "  PASS  wingie_config_browser_test.sh"
+  else
+    echo "  FAIL  wingie_config_browser_test.sh"
+    status=1
+  fi
+else
+  echo "  SKIP  wingie_config_browser_test.sh (未安装 agent-browser)"
+fi
+
+echo ""
 if [ "$status" -eq 0 ]; then
   echo "全部测试通过。"
 else

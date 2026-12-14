@@ -12,6 +12,7 @@ BUILD_RELEASE_PATH = REPO_ROOT / "Tools/firmware_release" / "build_release.py"
 FLASH_FILTER_PATH = REPO_ROOT / "Tools/flash_mode_filter_candidate.py"
 DRAFT_SCRIPT_PATH = REPO_ROOT / "Tools/firmware_release" / "create_github_draft.sh"
 FLASHER_HTML_PATH = REPO_ROOT / "Tools/wingie_flasher.html"
+PROD_TEST_HTML_PATH = REPO_ROOT / "Tools/wingie_prod_test.html"
 
 EXPECTED_PARTITION_ROWS = (
     ("nvs", "data", "nvs", 0x9000, 0x5000, ""),
@@ -119,14 +120,15 @@ class FlashLayoutTest(unittest.TestCase):
         self.assertEqual(entries, self.layout["release_files"])
         self.assertGreaterEqual(len(entries), 13)
 
-    def test_flasher_html_constants_match_layout(self):
-        source = FLASHER_HTML_PATH.read_text(encoding="utf-8")
+    def _assert_html_constants_match_layout(self, html_path):
+        source = html_path.read_text(encoding="utf-8")
 
         def js_hex_constant(name):
             match = re.search(rf"const {name} = (0x[0-9a-fA-F]+);", source)
-            self.assertIsNotNone(match, name)
+            self.assertIsNotNone(match, f"{html_path.name}: {name}")
             return int(match.group(1), 16)
 
+        self.assertEqual(js_hex_constant("FLASH_SECTOR_SIZE"), 0x1000)
         self.assertEqual(js_hex_constant("NVS_OFFSET"), int(self.layout["nvs"]["offset"], 0))
         self.assertEqual(js_hex_constant("NVS_SIZE"), int(self.layout["nvs"]["size"], 0))
         self.assertEqual(js_hex_constant("MAX_APP_SIZE"), int(self.layout["app0"]["size"], 0))
@@ -134,7 +136,7 @@ class FlashLayoutTest(unittest.TestCase):
         parts_match = re.search(
             r"const EXPECTED_PARTS = \[(?P<body>.*?)\];", source, re.DOTALL
         )
-        self.assertIsNotNone(parts_match)
+        self.assertIsNotNone(parts_match, html_path.name)
         offsets = [
             int(value, 16)
             for value in re.findall(r"offset: (0x[0-9a-fA-F]+)", parts_match.group("body"))
@@ -149,6 +151,17 @@ class FlashLayoutTest(unittest.TestCase):
             ],
         )
         self.assertEqual(offsets, [0x1000, 0x8000, 0xE000, 0x10000])
+        self.assertIn("eraseAll: false", source)
+        self.assertIn('flashMode: "dio"', source)
+        self.assertIn('flashFreq: "80m"', source)
+        self.assertIn('flashSize: "4MB"', source)
+        self.assertNotRegex(source, r"\.eraseFlash\s*\(")
+
+    def test_flasher_html_constants_match_layout(self):
+        self._assert_html_constants_match_layout(FLASHER_HTML_PATH)
+
+    def test_prod_test_html_constants_match_layout(self):
+        self._assert_html_constants_match_layout(PROD_TEST_HTML_PATH)
 
 
 if __name__ == "__main__":

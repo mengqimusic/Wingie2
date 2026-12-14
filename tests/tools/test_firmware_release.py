@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -419,6 +420,63 @@ class FirmwareReleaseTest(unittest.TestCase):
         self.assertIn('"$release_dir/$standalone"', source)
         self.assertIn("THIRD_PARTY_LICENSES.txt", source)
         self.assertIn("cmp -s", source)
+
+    def test_publish_latest_dir_preserves_existing_package_on_corrupt_update(self):
+        latest_dir = self.root / "latest"
+        first = RELEASE.build_release(
+            dataclasses.replace(self.inputs(version="1.0-test"), latest_dir=latest_dir)
+        )
+        first_manifest = json.loads((latest_dir / "manifest.json").read_text(encoding="utf-8"))
+        first_hashes = {
+            part["path"]: self.sha256(latest_dir / part["path"])
+            for part in first_manifest["parts"]
+        }
+
+        second = RELEASE.build_release(self.inputs(version="2.0-test"))
+        app_source = second / "Wingie2-2.0-test.app.bin"
+        original = app_source.read_bytes()
+        app_source.write_bytes(original[:-1] + bytes([original[-1] ^ 0xFF]))
+        with self.assertRaises(RELEASE.ReleaseError):
+            RELEASE.publish_latest_dir(second, latest_dir)
+
+        after_manifest = json.loads((latest_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(after_manifest["version"], "1.0-test")
+        for path, expected_hash in first_hashes.items():
+            artifact = latest_dir / path
+            self.assertTrue(artifact.is_file(), f"existing image lost: {path}")
+            self.assertEqual(self.sha256(artifact), expected_hash)
+        self.assertEqual(list(latest_dir.glob("Wingie2-2.0-test*")), [])
+        self.assertEqual(list(latest_dir.glob("*.tmp*")), [])
+        self.assertTrue(first.is_dir())
+
+    def test_build_manual_html_extracts_version_dynamically(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        builder = REPO_ROOT / "Tools/build_manual_html.js"
+        source = builder.read_text(encoding="utf-8")
+        self.assertNotIn("<title>Wingie2 用户手册 · Manual · v4</title>", source)
+        script = f"""
+        const fs = require("fs");
+        const mod = require({json.dumps(str(builder))});
+        const zh = fs.readFileSync({json.dumps(str(REPO_ROOT / "MANUAL.zh.md"))}, "utf-8");
+        const en = fs.readFileSync({json.dumps(str(REPO_ROOT / "MANUAL.en.md"))}, "utf-8");
+        const vZh = mod.extractManualVersion(zh);
+        const vEn = mod.extractManualVersion(en);
+        if (!vZh || vZh !== vEn) throw new Error(`version mismatch: ${{vZh}} vs ${{vEn}}`);
+        if (vZh === "v4") throw new Error("expected full version, not hardcoded v4");
+        const html = mod.wrapManual("<h1>ZH</h1>", "<h1>EN</h1>", vZh);
+        if (!html.includes(`<title>Wingie2 用户手册 · Manual · ${{vZh}}</title>`)) {{
+          throw new Error("title did not include extracted version: " + vZh);
+        }}
+        if (mod.extractManualVersion("# No version heading") !== null) {{
+          throw new Error("expected null for heading without version");
+        }}
+        console.log("OK:" + vZh);
+        """
+        result = subprocess.run([node, "-e", script], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK:v4.30", result.stdout)
 
 
 if __name__ == "__main__":

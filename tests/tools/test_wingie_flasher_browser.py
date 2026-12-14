@@ -58,9 +58,12 @@ class WingieFlasherBrowserTest(unittest.TestCase):
         marker = "  <!-- WINGIE_TEST_MOCK -->"
         if marker not in source:
             raise AssertionError("Unable to inject the flasher mock before the page script")
+        locale_pin = (
+            'try { if (!localStorage.getItem("wg-lang")) localStorage.setItem("wg-lang", "zh"); } catch (_) {}\n'
+        )
         source = source.replace(
             marker,
-            "  <script>\n" + mock_source + "\n  </script>",
+            "  <script>\n" + locale_pin + mock_source + "\n  </script>",
             1,
         )
         (cls.web_root / "wingie_flasher.html").write_text(source, encoding="utf-8")

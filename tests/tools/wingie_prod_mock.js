@@ -1,11 +1,19 @@
 (() => {
   "use strict";
 
+  try {
+    if (typeof localStorage !== "undefined" && !localStorage.getItem("wg-lang") && !localStorage.getItem("wpt-lang")) {
+      localStorage.setItem("wg-lang", "zh");
+    }
+  } catch (_) {}
+
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const writes = [];
   let controller = null;
   let opened = false;
+  let transportOpen = false;
+  let transportDisconnects = 0;
   let inputBuffer = "";
   let responseDelay = 0;
   let failure = null;
@@ -111,8 +119,8 @@
     if (request.op === "hello") {
       const response = {
         v: 1, id: request.id, ok: true, op: "hello", device: "Wingie2",
-        capabilities: ["settings", "ratio_mode", "cave_config", "mpe"], config_schema: 5,
-        transport: {baud: 115200, max_frame: 512}
+        capabilities: ["settings", "ratio_mode", "cave_config", "mpe"], config_schema: 6,
+        transport: {baud: 115200, max_frame: 1024}
       };
       if (!legacyFirmware) response.firmware = firmwareVersion;
       return response;
@@ -163,7 +171,7 @@
     readable: null,
     writable: null,
     async open() {
-      if (opened) throw new DOMException("Port is already open", "InvalidStateError");
+      if (opened || transportOpen) throw new DOMException("Port is already open", "InvalidStateError");
       opened = true;
       this.readable = new ReadableStream({start(streamController) { controller = streamController; }});
       this.writable = new WritableStream({write: processChunk});
@@ -202,12 +210,26 @@
   class MockTransport {
     constructor(selectedPort, tracing) {
       this.port = selectedPort;
+      this.connected = false;
+    }
+
+    async connect() {
+      if (opened || transportOpen) {
+        throw new DOMException("Port is already open", "NetworkError");
+      }
+      transportOpen = true;
+      this.connected = true;
     }
 
     async setDTR(value) {}
     async setRTS(value) {}
 
-    async disconnect() {}
+    async disconnect() {
+      transportDisconnects += 1;
+      transportOpen = false;
+      this.connected = false;
+      esptoolLog.push({type: "disconnect"});
+    }
   }
 
   class MockESPLoader {
@@ -219,6 +241,7 @@
 
     async main(mode) {
       const current = scenario();
+      await this.options.transport.connect();
       esptoolLog.push({type: "main", mode, scenario: current});
       if (current === "boot-fail") throw new Error("Failed to connect to ESP32: Timed out waiting for packet header");
       this.chip = {CHIP_NAME: current === "wrong-chip" ? "ESP32-S3" : "ESP32"};
@@ -336,7 +359,17 @@
       }
     },
     snapshot() {
-      return {opened, firmwareVersion, legacyFirmware, counts: clone(counts), midiRx: live.midiRx, note: clone(live.note), esptoolLog: esptoolLog.slice()};
+      return {
+        opened,
+        transportOpen,
+        transportDisconnects,
+        firmwareVersion,
+        legacyFirmware,
+        counts: clone(counts),
+        midiRx: live.midiRx,
+        note: clone(live.note),
+        esptoolLog: esptoolLog.slice()
+      };
     }
   };
 
@@ -404,7 +437,16 @@
   const mediaDevicesMock = {
     async getUserMedia() {
       audioEvents.push({type: "getusermedia"});
-      return {mock: "stream"};
+      return {
+        mock: "stream",
+        getTracks() {
+          return [{
+            stop() {
+              audioEvents.push({type: "track-stop"});
+            }
+          }];
+        }
+      };
     },
     async enumerateDevices() {
       return audioDevices.map((device) => ({...device}));

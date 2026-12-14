@@ -375,11 +375,11 @@ class WingieProdTestBrowserTest(unittest.TestCase):
         )
 
     def test_flash_failure_scenarios(self):
-        for scenario, expected in (
-            ("md5-mismatch-once", "校验失败"),
-            ("write-fail-once", "刷机失败"),
-            ("boot-fail", "无法进入安装模式"),
-            ("wrong-chip", "错误芯片"),
+        for scenario, expected_status, expected_alert in (
+            ("md5-mismatch-once", "刷机失败", "校验失败"),
+            ("write-fail-once", "刷机失败", "无法进入安装模式"),
+            ("boot-fail", "刷机失败", "无法进入安装模式"),
+            ("wrong-chip", "刷机失败", "错误芯片"),
         ):
             with self.subTest(scenario=scenario):
                 self.open_scenario(scenario)
@@ -392,7 +392,12 @@ class WingieProdTestBrowserTest(unittest.TestCase):
                       await waitFor(() => !snapshot().busy, "flash finished for {scenario}", 5000);
                       const statusText = element("#wpt-flash-status").textContent;
                       const alertText = element("#wpt-alert").textContent;
-                      assert(statusText.includes("失败") || alertText.includes("{expected}"), "failure not surfaced for {scenario}: status=" + statusText + " alert=" + alertText);
+                      assert(
+                        statusText.includes("{expected_status}") && alertText.includes("{expected_alert}"),
+                        "failure not surfaced for {scenario}: status=" + statusText + " alert=" + alertText
+                      );
+                      assert(!mock.snapshot().transportOpen, "serial transport lock leaked for {scenario}");
+                      assert(mock.snapshot().transportDisconnects >= 1, "transport.disconnect() was not called for {scenario}");
                       return "PASS";
                     }})()
                     """
@@ -455,6 +460,7 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               assert(document.body.innerText.includes("MIDI input test"), "English MIDI heading missing");
               assert(document.body.innerText.includes("Control monitor"), "English control heading missing");
               assert(!document.body.innerText.includes("一键刷入最新固件"), "Chinese leaked after toggle");
+              localStorage.removeItem("wg-lang");
               localStorage.removeItem("wpt-lang");
               return "PASS";
             })()

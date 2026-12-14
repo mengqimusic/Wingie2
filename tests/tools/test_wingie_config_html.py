@@ -1,4 +1,5 @@
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 import re
 import shutil
@@ -9,6 +10,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HTML_PATH = REPO_ROOT / "Tools/wingie_config.html"
 MOCK_PATH = REPO_ROOT / "tests/tools/wingie_serial_mock.js"
+SHIM_PATH = REPO_ROOT / "tests/tools/node_dom_shim.js"
 
 
 class DocumentParser(HTMLParser):
@@ -611,6 +613,115 @@ class WingieConfigHtmlTest(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def _run_node(self, body):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = f"""
+        const assert = require("assert");
+        const {{loadPageInNode}} = require({json.dumps(str(SHIM_PATH))});
+        const HTML_PATH = {json.dumps(str(HTML_PATH))};
+        const MOCK_PATH = {json.dumps(str(MOCK_PATH))};
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const waitFor = async (fn, label, timeout = 3000) => {{
+          const start = Date.now();
+          while (!fn()) {{
+            if (Date.now() - start > timeout) throw new Error("Timeout: " + label);
+            await sleep(10);
+          }}
+        }};
+        (async () => {{
+        {body}
+        }})().catch((err) => {{
+          console.error(err && err.stack ? err.stack : err);
+          process.exit(1);
+        }});
+        """
+        result = subprocess.run([node, "-e", script], text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_runtime_invalid_focusout_resumes_polling_and_dirty_all_clears_red(self):
+        # B-26 + B-27 + B-40 + B-47: 非法输入失焦恢复 1s 同步；面板保存清 dirty_all 同步消红；
+        # error.message 展示；断连清残红；stale writeErrors 不阻断 reset/import；读循环独立 TextDecoder
+        read_loop = self.source.split("async function readSerialLoop()", 1)[1].split("function receiveResponse", 1)[0]
+        self.assertIn("new TextDecoder()", read_loop)
+        self.assertNotIn("const decoder = new TextDecoder();", self.source.split("async function readSerialLoop()", 1)[0])
+
+        self._run_node("""
+          const env = loadPageInNode({htmlPath: HTML_PATH, mockPath: MOCK_PATH});
+          try {
+            const testApi = env.window.__wingieConfigTest;
+            const mock = env.window.__wingieSerialMock;
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => testApi.state().connected, "connected");
+            testApi.stopPolling();
+
+            // B-26: 清空参数框并失焦后，edit 复位且后续 poll 必须同步硬件改动
+            const a3 = env.document.querySelector("#wg-a3");
+            a3.focus();
+            a3.value = "";
+            a3.dispatchEvent(new env.window.InputEvent("input", {bubbles: true, data: ""}));
+            a3.blur();
+            assert.strictEqual(a3.value, "440.00");
+            assert.strictEqual(testApi.state().edits.has("param:shared:a3_hz"), false);
+            mock.setSettings({shared: {a3_hz: 442}});
+            await testApi.pollTick();
+            assert.strictEqual(a3.value, "442.00", "B-26: polling did not resume after invalid input blur");
+
+            // B-27: 修改 Ratio 与 Cave 标红，硬件双键保存清 dirty_all（不升 revision）后 pollTick 清除红条
+            const ratioInput = env.document.querySelector('[data-value-key="ratio:0"]');
+            ratioInput.value = "1.25";
+            ratioInput.dispatchEvent(new env.window.InputEvent("input", {bubbles: true, data: "1.25"}));
+            const caveInput = env.document.querySelector('[data-cave-input="left:0"]');
+            caveInput.value = "70.00";
+            caveInput.dispatchEvent(new env.window.InputEvent("input", {bubbles: true, data: "70.00"}));
+            await testApi.idle();
+            assert.strictEqual(testApi.state().ratio.dirty, true);
+            assert.strictEqual(testApi.state().cave.left[0].dirty, true);
+            assert.strictEqual(env.document.querySelector("#wg-save").classList.contains("wg-dirty"), true);
+
+            mock.hardwareSave();
+            await testApi.pollTick();
+            assert.strictEqual(testApi.state().settings.dirtyAll, false);
+            assert.strictEqual(testApi.state().ratio.dirty, false, "B-27: ratio.dirty stayed true after hardware save");
+            assert.strictEqual(testApi.state().cave.left[0].dirty, false, "B-27: cave.dirty stayed true after hardware save");
+            assert.strictEqual(env.document.querySelector("#wg-save").classList.contains("wg-dirty"), false);
+            assert.strictEqual(env.document.querySelector("#wg-state-summary").classList.contains("wg-dirty"), false);
+
+            // B-40: 固件 error.message 必须出现在提示中
+            mock.failNext("set_param", "invalid_parameter", "value out of range", "a3_hz");
+            a3.focus();
+            a3.value = "443";
+            a3.dispatchEvent(new env.window.InputEvent("input", {bubbles: true, data: "443"}));
+            a3.blur();
+            await waitFor(() => env.document.querySelector("#wg-alert").textContent.includes("value out of range"), "B-40 alert");
+            assert(env.document.querySelector("#wg-alert").textContent.includes("invalid_parameter"));
+
+            // B-47: 过期 writeErrors 不得阻断恢复出厂比例和导入配置
+            assert(testApi.state().writeErrors.size >= 1);
+            env.document.querySelector("#wg-factory").click();
+            await waitFor(() => testApi.state().ratio.values[0] === 1 && !testApi.state().busy, "B-47 reset with stale writeErrors");
+
+            testApi.state().writeErrors.set("param:shared:a3_hz", new Error("stale"));
+            const exported = testApi.exportObject();
+            exported.ratio.ratios[0] = 0.75;
+            await testApi.importObject(exported);
+            assert.strictEqual(testApi.state().ratio.values[0], 0.75, "B-47 import blocked by stale writeErrors");
+            assert.strictEqual(testApi.state().busy, false);
+
+            // B-47: 断连清空残红和模型状态
+            assert.strictEqual(env.document.querySelector("#wg-save").classList.contains("wg-dirty"), true);
+            env.document.querySelector("#wg-disconnect").click();
+            await waitFor(() => !testApi.state().connected && !testApi.state().disconnecting, "disconnect");
+            assert.strictEqual(env.document.querySelector("#wg-save").classList.contains("wg-dirty"), false);
+            assert.strictEqual(env.document.querySelector("#wg-state-summary").classList.contains("wg-dirty"), false);
+            assert.strictEqual(testApi.state().settings, null);
+            assert.strictEqual(testApi.state().ratio, null);
+          } finally {
+            env.cleanup();
+          }
+        """)
 
 
 if __name__ == "__main__":
