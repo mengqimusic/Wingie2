@@ -171,7 +171,7 @@ class WingieFlasherBrowserTest(unittest.TestCase):
                       const chinese = [
                         "更新内容",
                         "操作说明",
-                        "压力表情改为 Channel Pressure（0xD0）和 CC 74 分别负责一半行程",
+                        "全机稳定性与手感大修：修复连续开机约 13.5 小时突发爆音",
                         "银色 Wingie2 需要使用 USB A–C 线",
                         "连接 Wingie2，并关闭串口监视器、配置页等占用串口的软件",
                         "连接 Wingie2"
@@ -180,7 +180,7 @@ class WingieFlasherBrowserTest(unittest.TestCase):
                         if (!visible.includes(text)) throw new Error(`Missing Chinese copy: ${text}`);
                       });
                       // English must not be visible until toggled.
-                      const english = ["Changelog", "Instructions", "Pressure expression now has"];
+                      const english = ["Changelog", "Instructions", "Broad stability and playability fixes:"];
                       english.forEach(text => {
                         if (visible.includes(text)) throw new Error(`English leaked before toggle: ${text}`);
                       });
@@ -224,7 +224,7 @@ class WingieFlasherBrowserTest(unittest.TestCase):
                       const english = [
                         "Changelog",
                         "Instructions",
-                        "Pressure expression now has Channel Pressure (0xD0) and CC 74 each covering half of the travel",
+                        "Broad stability and playability fixes: resolves the ~13.5h uptime noise burst",
                         "Silver Wingie2 units require a USB-A-to-USB-C cable",
                         "Connect Wingie2, and close serial monitors",
                         "Connect Wingie2"

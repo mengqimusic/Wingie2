@@ -1,4 +1,4 @@
-# Wingie2 User Manual · v4.30
+# Wingie2 User Manual · v4.31
 
 > **Caution**
 > - Start at a low volume when powering on, then gradually increase.
@@ -399,6 +399,10 @@ Thanks to Roy Parvin for writing the English introduction and proofreading the m
 - Instagram: instagram.com/mengqimusic
 
 ## 17. Version Notes
+
+Changes in **v4.31** compared to v4.30:
+
+- Broad stability and playability fixes: resolves the ~13.5h uptime noise burst, power-on pop and stray right-LED flash, mode-switch ducking, Cave multi-key tuning runaway, alternate-tuning reboot overwriting custom Caves, and left high-bank voice 7 octave drop; locks MPE to all 16 channels, adds CC 123 / CC 121 reset support, fixes MPE decay glitches, adds white/red save blink, and improves web configuration and multi-unit flashing.
 
 Changes in **v4.30** compared to v4.20:
 
