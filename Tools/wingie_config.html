@@ -1303,6 +1303,7 @@
       }
 
       function applyCaveBankSnapshot(side, bank, normalized, preservePending) {
+        if (!state.connected) return;
         const current = state.cave[side][bank];
         if (preservePending && current) {
           if (state.pendingResourceKeys.has(caveKey(side, bank)) || current.focused.some(Boolean)) {
@@ -1350,6 +1351,7 @@
       }
 
       function applyRatioSnapshot(ratio, preservePending) {
+        if (!state.connected) return;
         const previous = state.ratio;
         if (preservePending && previous) {
           if (state.pendingResourceKeys.has("ratio") || previous.focused.some(Boolean)) {
@@ -1536,10 +1538,12 @@
           }
           try {
             const response = await execute();
+            if (!state.connected) return;
             state.writeErrors.delete(key);
             state.conflictRetries.delete(key);
             await acknowledge(response, state.resourceVersions.get(key) === version);
           } catch (error) {
+            if (!state.connected) return;
             if (state.resourceVersions.get(key) === version) {
               const code = error.payload && error.payload.error && error.payload.error.code;
               if (code === "revision_conflict" && !state.conflictRetries.has(key) && (key === "ratio" || key.startsWith("cave:"))) {
@@ -1572,11 +1576,13 @@
         state.conflictRetries.add(key);
         if (key === "ratio") {
           applyRatioSnapshot(normalizeRatio(await request("get")), true);
+          if (!state.connected) return;
           scheduleResource("ratio", commitRatio, true);
         } else {
           const [, side, bankText] = key.split(":");
           const bank = Number(bankText);
           applyCaveBankSnapshot(side, bank, normalizeCave(await request("get_cave", {side, bank})), true);
+          if (!state.connected) return;
           scheduleResource(key, (version) => commitCave(side, bank, version), true);
         }
         renderAll();
@@ -1617,6 +1623,7 @@
               return response;
             },
             (response, current) => {
+              if (!state.settings) return;
               const acknowledged = Number(response.value);
               setAtPath(state.settings, spec.path, acknowledged);
               state.settings.dirty = Boolean(response.dirty);
@@ -1627,6 +1634,7 @@
               if (response.dependencyError) throw response.dependencyError;
             },
             () => {
+              if (!state.settings) return;
               edit.raw = formatNumber(modelValueForKey(key), spec.step);
               syncParameterControls(key);
             });
@@ -1665,8 +1673,12 @@
         if (!state.ratio || resourceVersion("ratio") !== version) return;
         const snapshot = state.ratio.draft.slice();
         enqueueWrite("ratio", version,
-          () => request("set", {expected_revision: state.ratio.revision, ratios: snapshot}),
+          () => {
+            if (!state.ratio) throw new Error(languageText("设备已断开。", "Device disconnected."));
+            return request("set", {expected_revision: state.ratio.revision, ratios: snapshot});
+          },
           (response, current) => {
+            if (!state.ratio) return;
             state.ratio.revision = Number(response.revision);
             state.ratio.values = snapshot.slice();
             state.ratio.dirty = true;
@@ -1677,6 +1689,7 @@
             }
           },
           () => {
+            if (!state.ratio) return;
             state.ratio.draft = state.ratio.values.slice();
             state.ratio.raw = state.ratio.values.map((value) => formatNumber(value, state.ratio.limits.step));
             state.pendingResourceKeys.delete("ratio");
@@ -1695,17 +1708,19 @@
         const mute = bank.draftMute.slice();
         enqueueWrite(key, version,
           () => {
-            if (!state.caveCacheValid) throw new Error(languageText("Cave 状态已失效，请先刷新。", "Cave state is invalid; click Refresh first."));
+            const activeBank = state.cave[side][bankIndex];
+            if (!state.caveCacheValid || !activeBank) throw new Error(languageText("Cave 状态已失效，请先刷新。", "Cave state is invalid; click Refresh first."));
             return request("set_cave", {
               side,
               bank: bankIndex,
-              expected_revision: state.cave[side][bankIndex].revision,
+              expected_revision: activeBank.revision,
               frequencies,
               mute
             });
           },
           (response, current) => {
             const currentBank = state.cave[side][bankIndex];
+            if (!currentBank) return;
             currentBank.revision = Number(response.revision);
             currentBank.frequencies = frequencies.slice();
             currentBank.mute = mute.slice();
@@ -1719,6 +1734,7 @@
           },
           () => {
             const currentBank = state.cave[side][bankIndex];
+            if (!currentBank) return;
             currentBank.draftFrequencies = currentBank.frequencies.slice();
             currentBank.draftMute = currentBank.mute.slice();
             currentBank.raw = currentBank.frequencies.map((value) => formatNumber(value, currentBank.limits.step));
@@ -2108,18 +2124,22 @@
 
       root.addEventListener("focusin", (event) => {
         const key = event.target.dataset.valueKey;
-        if (key && parameterSpecs[key]) editFor(key).focused = true;
+        if (key && parameterSpecs[key] && state.connected && state.settings) editFor(key).focused = true;
       });
 
       root.addEventListener("focusout", (event) => {
         const key = event.target.dataset.valueKey;
         if (key && parameterSpecs[key]) {
-          const edit = editFor(key);
-          edit.focused = false;
-          if (canonicalize(edit.raw, parameterSpecs[key]) === null) {
-            edit.raw = formatNumber(modelValueForKey(key), parameterSpecs[key].step);
-            edit.sentVersion = edit.version;
-            if (!edit.timer && state.pendingWrites === 0) state.edits.delete(key);
+          if (!state.connected || !state.settings) {
+            state.edits.delete(key);
+          } else {
+            const edit = editFor(key);
+            edit.focused = false;
+            if (canonicalize(edit.raw, parameterSpecs[key]) === null) {
+              edit.raw = formatNumber(modelValueForKey(key), parameterSpecs[key].step);
+              edit.sentVersion = edit.version;
+              if (!edit.timer && state.pendingWrites === 0) state.edits.delete(key);
+            }
           }
           syncParameterControls(key);
         }
@@ -2134,9 +2154,11 @@
         if (cave) {
           const side = cave.dataset.caveInput.split(":")[0];
           const bank = state.cave[side][state.selectedBank[side]];
-          const index = Number(cave.dataset.index);
-          bank.focused[index] = false;
-          if (canonicalize(bank.raw[index], bank.limits) === null) bank.raw[index] = formatNumber(bank.draftFrequencies[index], bank.limits.step);
+          if (bank) {
+            const index = Number(cave.dataset.index);
+            bank.focused[index] = false;
+            if (canonicalize(bank.raw[index], bank.limits) === null) bank.raw[index] = formatNumber(bank.draftFrequencies[index], bank.limits.step);
+          }
           renderCave(side);
         }
       });
@@ -2160,6 +2182,7 @@
           if (!mute) return;
           const bankIndex = state.selectedBank[side];
           const bank = state.cave[side][bankIndex];
+          if (!bank) return;
           bank.draftMute[Number(mute.dataset.index)] = mute.checked;
           scheduleResource(caveKey(side, bankIndex), (version) => commitCave(side, bankIndex, version), true);
         });

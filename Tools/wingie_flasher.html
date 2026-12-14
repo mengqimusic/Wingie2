@@ -952,6 +952,7 @@
             : copy("安装完成，但未确认自动重启。请拔插 USB；原有设置已保留。", "Installation complete, but automatic restart was not confirmed. Reconnect USB; your settings were retained."),
             resetCompleted ? "success" : "warning");
         } catch (error) {
+          state.flashing = false;
           appendLog(`写入失败：${error.message || error}`);
           setStatus(elements.installStatus, elements.installStatusText, "error", localized(copy("需要重试", "Retry needed")));
           if (isMd5Mismatch(error)) {
@@ -969,6 +970,7 @@
           state.flashing = false;
           state.busy = false;
           renderControls();
+          renderParts();
         }
       }
 

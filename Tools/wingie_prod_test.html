@@ -785,7 +785,7 @@
 
       function parseVersion(value) {
         if (typeof value !== "string" || !value) return null;
-        const clean = value.replace(/^v/i, "").trim().replace(/\+.*$/, "");
+        const clean = value.trim().replace(/^v/i, "").trim().replace(/\+.*$/, "");
         if (!clean || /^[^0-9]*$/.test(clean)) return null;
         const match = clean.match(/^([0-9]+(?:\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?$/);
         if (!match) return null;
@@ -1625,6 +1625,9 @@
         const lower = message.toLowerCase();
         if (name === "NotFoundError") return copy("没有选择串口。请重新连接并选择 Wingie2。", "No serial port was selected. Reconnect and choose Wingie2.");
         if (name === "SecurityError" || lower.includes("secure context")) return copy("浏览器阻止了串口访问。请用桌面版 Chrome 或 Edge 通过 HTTPS 打开此页面。", "Serial access was blocked. Open this page over HTTPS in desktop Chrome or Edge.");
+        if (message.includes("串口未能释放") || lower.includes("could not be released")) {
+          return copy("串口未能释放，当前标签页可能仍占用 Wingie2。请关闭或刷新本页后再重试。", "The serial port could not be released and this tab may still hold Wingie2. Close or reload this page before retrying.");
+        }
         if (name === "NetworkError" || lower.includes("busy") || lower.includes("already open") || lower.includes("access denied")) {
           return copy("串口可能被占用。请关闭配置页、串口监视器和 Arduino IDE，拔插 USB 后重试。", "The serial port may be busy. Close configuration pages, serial monitors, and Arduino IDE, reconnect USB, and try again.");
         }
@@ -1665,6 +1668,19 @@
           if (state.connected) {
             appendLog("先断开配置串口，再进入刷机模式");
             await disconnect(false);
+          } else if (state.disconnectPromise) {
+            appendLog("等待配置串口释放…");
+            await Promise.race([
+              state.disconnectPromise,
+              new Promise((resolve) => window.setTimeout(resolve, 3000))
+            ]);
+          }
+          if (state.leakedPort) {
+            if (await closePortQuietly(state.leakedPort)) {
+              state.leakedPort = null;
+            } else {
+              throw new Error(languageText("串口未能释放，请关闭或刷新本页后再重试。", "The serial port could not be released. Close or reload this page before retrying."));
+            }
           }
           const runtime = await loadRuntime();
           setStatus(elements.flashStatus, "working", languageText("选择串口", "Select port"));
@@ -1777,12 +1793,14 @@
       elements.connect.addEventListener("click", connect);
       elements.disconnect.addEventListener("click", async () => {
         const released = await disconnect(false);
-        showAlert(
-          released
-            ? copy("Wingie2 已断开。", "Wingie2 disconnected.")
-            : copy("Wingie2 已断开，但串口未能释放；请关闭或刷新本页后再重试。", "Wingie2 disconnected, but the serial port could not be released; close or reload this page before retrying."),
-          released ? "info" : "warning"
-        );
+        if (!state.busy) {
+          showAlert(
+            released
+              ? copy("Wingie2 已断开。", "Wingie2 disconnected.")
+              : copy("Wingie2 已断开，但串口未能释放；请关闭或刷新本页后再重试。", "Wingie2 disconnected, but the serial port could not be released; close or reload this page before retrying."),
+            released ? "info" : "warning"
+          );
+        }
       });
       elements.reloadLatest.addEventListener("click", loadLatestPackage);
       elements.flash.addEventListener("click", flashFirmware);

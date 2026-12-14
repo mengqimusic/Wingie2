@@ -529,8 +529,8 @@ def publish_latest_dir(package_dir, latest_dir):
                 raise ReleaseError(f"latest 同步缺少镜像：{part['path']}")
             target = latest_dir / part["path"]
             stage = latest_dir / f".{part['path']}.tmp.{os.getpid()}"
-            shutil.copyfile(source, stage)
             staged.append((stage, target))
+            shutil.copyfile(source, stage)
             actual = sha256_file(stage)
             if actual != part["sha256"]:
                 raise ReleaseError(f"latest 同步后 {part['path']} SHA-256 与 manifest 不符")
@@ -541,12 +541,12 @@ def publish_latest_dir(package_dir, latest_dir):
                 raise ReleaseError(f"latest 同步缺少依赖：vendor/{vendor_name}")
             target = vendor_dir / vendor_name
             stage = vendor_dir / f".{vendor_name}.tmp.{os.getpid()}"
-            shutil.copyfile(source, stage)
             staged.append((stage, target))
+            shutil.copyfile(source, stage)
             copied.append(f"vendor/{vendor_name}")
         manifest_stage = latest_dir / f".manifest.json.tmp.{os.getpid()}"
-        shutil.copyfile(manifest_path, manifest_stage)
         staged.append((manifest_stage, latest_dir / "manifest.json"))
+        shutil.copyfile(manifest_path, manifest_stage)
 
         for stage, target in staged:
             os.replace(stage, target)
