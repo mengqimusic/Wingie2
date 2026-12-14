@@ -753,7 +753,6 @@
       const ratioSliderMin = 0.25;
       const ratioSliderMax = 10;
       const encoder = new TextEncoder();
-      const decoder = new TextDecoder();
 
       const elements = {
         connection: root.querySelector("#wg-connection"),
@@ -797,6 +796,7 @@
       const state = {
         connected: false,
         disconnecting: false,
+        disconnectPromise: null,
         port: null,
         leakedPort: null,
         reader: null,
@@ -820,6 +820,7 @@
         pendingWrites: 0,
         refreshing: false,
         saving: false,
+        busy: false,
         pollTimer: null,
         polling: false,
         pollPromise: null,
@@ -882,7 +883,7 @@
         if (stage === "connecting") label = copy("正在连接设备…", "Connecting to device…");
         else if (!state.connected || stage !== "connected") label = copy("连接后每秒同步设备状态", "Connect to sync device state every second");
         else if (state.refreshing || state.polling) label = state.lightPolling ? copy("正在同步设备状态…", "Syncing device state…") : copy("正在读取完整设备配置…", "Reading the full device configuration…");
-        else if (state.saving || pendingUiWriteCount()) label = copy("实时写入期间暂停轮询", "Polling pauses during live writes");
+        else if (state.saving || state.busy || pendingUiWriteCount()) label = copy("实时写入期间暂停轮询", "Polling pauses during live writes");
         else if (state.pollError) label = copy(`轮询失败：${state.pollError}`, `Polling failed: ${state.pollError}`);
         else label = "";
         state.pollStatusLabel = label;
@@ -893,7 +894,7 @@
         if (!error) return languageText("未知错误", "Unknown error");
         if (error.payload && error.payload.error) {
           const detail = error.payload.error;
-          return [detail.code, detail.field, detail.detail].filter(Boolean).join(" · ");
+          return [detail.code, detail.field, detail.message || detail.detail].filter(Boolean).join(" · ");
         }
         return error.message || String(error);
       }
@@ -936,6 +937,7 @@
       }
 
       async function readSerialLoop() {
+        const decoder = new TextDecoder();
         try {
           while (!state.disconnecting && state.port && state.port.readable) {
             state.reader = state.port.readable.getReader();
@@ -962,7 +964,7 @@
             }
           }
         } catch (error) {
-          if (state.connected) transportLost(error);
+          if (state.connected && !state.disconnecting) transportLost(error);
         }
       }
 
@@ -1034,9 +1036,11 @@
         try {
           // 等在途 disconnect() 收尾后再动手：其收尾会置空 state.port，若在此期间
           // 抢跑开新口，旧收尾会把新连接的 port 一并拆掉（快速断开→连接必踩）。
-          const disconnectDeadline = Date.now() + 3000;
-          while (state.disconnecting && Date.now() < disconnectDeadline) {
-            await new Promise((resolve) => window.setTimeout(resolve, 20));
+          if (state.disconnectPromise) {
+            await Promise.race([
+              state.disconnectPromise,
+              new Promise((resolve) => window.setTimeout(resolve, 3000))
+            ]);
           }
           state.disconnecting = false;
           // 上次断开时未能关闭的串口（见 releasePort）：先再试一次，避免本页继续占用。
@@ -1142,47 +1146,63 @@
       }
 
       async function disconnect(announce = true) {
-        stopPolling();
-        state.disconnecting = true;
-        state.connectionEpoch += 1;
-        state.connected = false;
-        state.pollError = null;
-        state.lightPolling = true;
-        clearEditTimers();
-        rejectPendingRequests(new Error("设备已断开。"));
-        try {
-          if (state.reader) await state.reader.cancel();
-        } catch {
-        }
-        try {
-          // 等读循环完全退出并 releaseLock，否则 close() 会一直等锁（页面冻结的根因）
-          if (state.readLoop) await state.readLoop;
-        } catch {
-        }
-        try {
-          if (state.writer) state.writer.releaseLock();
-        } catch {
-        }
-        state.writer = null;
-        // 不能吞掉 close() 失败后照常置空 state.port：那会让页面显示“未连接”，
-        // 而串口实际仍被本页占用（刷机页随之连不上）。失败时留住引用并告知用户。
+        if (state.disconnectPromise) return state.disconnectPromise;
+        let finishDisconnect;
+        state.disconnectPromise = new Promise((resolve) => { finishDisconnect = resolve; });
         let released = true;
-        if (state.port) {
-          released = await closePortQuietly(state.port);
-          if (!released) state.leakedPort = state.port;
+        try {
+          stopPolling();
+          state.disconnecting = true;
+          state.connectionEpoch += 1;
+          state.connected = false;
+          state.pollError = null;
+          state.lightPolling = true;
+          clearEditTimers();
+          rejectPendingRequests(new Error("设备已断开。"));
+          try {
+            if (state.reader) await state.reader.cancel();
+          } catch {
+          }
+          try {
+            // 等读循环完全退出并 releaseLock，否则 close() 会一直等锁（页面冻结的根因）
+            if (state.readLoop) await state.readLoop;
+          } catch {
+          }
+          try {
+            if (state.writer) state.writer.releaseLock();
+          } catch {
+          }
+          state.writer = null;
+          // 不能吞掉 close() 失败后照常置空 state.port：那会让页面显示“未连接”，
+          // 而串口实际仍被本页占用（刷机页随之连不上）。失败时留住引用并告知用户。
+          if (state.port) {
+            released = await closePortQuietly(state.port);
+            if (!released) state.leakedPort = state.port;
+          }
+          state.port = null;
+          state.disconnecting = false;
+          state.inputBuffer = "";
+          state.settings = null;
+          state.ratio = null;
+          state.cave = {left: [null, null, null], right: [null, null, null]};
+          state.caveCacheValid = false;
+          state.edits.clear();
+          state.resourceVersions.clear();
+          state.writeErrors.clear();
+          state.conflictRetries.clear();
+          elements.connect.disabled = false;
+          setConnection("disconnected", copy("未连接", "Disconnected"));
+          renderAll();
+          if (announce) setAlert(withReleaseNotice(copy("已断开。", "Disconnected."), released), released ? "info" : "warning");
+          return released;
+        } finally {
+          state.disconnectPromise = null;
+          finishDisconnect(released);
         }
-        state.port = null;
-        state.disconnecting = false;
-        state.inputBuffer = "";
-        state.caveCacheValid = false;
-        elements.connect.disabled = false;
-        setConnection("disconnected", copy("未连接", "Disconnected"));
-        renderAll();
-        if (announce) setAlert(withReleaseNotice(copy("已断开。", "Disconnected."), released), released ? "info" : "warning");
-        return released;
       }
 
       function transportLost(error) {
+        if (state.disconnecting) return;
         disconnect(false).then(
           (released) => setAlert(withReleaseNotice(copy(`连接已断开：${formatError(error)}`, `Connection lost: ${formatError(error)}`), released), "error"),
           () => setAlert(copy(`连接已断开：${formatError(error)}`, `Connection lost: ${formatError(error)}`), "error")
@@ -1227,6 +1247,7 @@
         applyParameterLimits(response.limits);
         return {
           dirty: Boolean(response.dirty),
+          dirtyAll: response.dirty_all === undefined ? null : Boolean(response.dirty_all),
           left: clone(response.left),
           right: clone(response.right),
           shared: clone(response.shared)
@@ -1282,6 +1303,7 @@
       }
 
       function applyCaveBankSnapshot(side, bank, normalized, preservePending) {
+        if (!state.connected) return;
         const current = state.cave[side][bank];
         if (preservePending && current) {
           if (state.pendingResourceKeys.has(caveKey(side, bank)) || current.focused.some(Boolean)) {
@@ -1329,6 +1351,7 @@
       }
 
       function applyRatioSnapshot(ratio, preservePending) {
+        if (!state.connected) return;
         const previous = state.ratio;
         if (preservePending && previous) {
           if (state.pendingResourceKeys.has("ratio") || previous.focused.some(Boolean)) {
@@ -1357,9 +1380,9 @@
       }
 
       async function refreshAll(announce = true) {
-        if (!state.connected || state.refreshing) return;
+        if (!state.connected || state.refreshing || state.busy) return;
         if (state.pollPromise) await state.pollPromise;
-        if (!state.connected || state.refreshing) return;
+        if (!state.connected || state.refreshing || state.busy) return;
         state.refreshing = true;
         updateControls();
         try {
@@ -1381,7 +1404,7 @@
       }
 
       async function pollFullSnapshot() {
-        if (!state.connected || state.polling || state.refreshing || state.saving || pendingUiWriteCount()) return;
+        if (!state.connected || state.polling || state.refreshing || state.saving || state.busy || pendingUiWriteCount()) return;
         state.polling = true;
         updatePollingStatus();
         const epoch = state.connectionEpoch;
@@ -1408,6 +1431,7 @@
 
       async function pollLightSnapshot() {
         if (!state.connected || state.polling || state.refreshing || state.saving || pendingUiWriteCount()) return;
+        if (state.busy) return;
         state.polling = true;
         updatePollingStatus();
         const epoch = state.connectionEpoch;
@@ -1438,9 +1462,22 @@
               }
             }
             if (!state.connected || epoch !== state.connectionEpoch || pendingUiWriteCount()) return;
-            state.settings = normalizeSettings(settingsResponse);
+            const nextSettings = normalizeSettings(settingsResponse);
+            state.settings = nextSettings;
             if (ratioSnapshot) applyRatioSnapshot(ratioSnapshot, true);
             for (const item of caveSnapshots) applyCaveBankSnapshot(item.side, item.bank, item.normalized, true);
+            if (nextSettings.dirtyAll === false) {
+              if (!ratioSnapshot && state.ratio && !state.pendingResourceKeys.has("ratio")) state.ratio.dirty = false;
+              const refreshedCaves = new Set(caveSnapshots.map((item) => caveKey(item.side, item.bank)));
+              for (const side of sides) {
+                for (let bank = 0; bank < bankCount; bank += 1) {
+                  const key = caveKey(side, bank);
+                  if (!refreshedCaves.has(key) && state.cave[side][bank] && !state.pendingResourceKeys.has(key)) {
+                    state.cave[side][bank].dirty = false;
+                  }
+                }
+              }
+            }
             for (const [key, edit] of state.edits) {
               if (!parameterEditIsPending(edit)) state.edits.delete(key);
             }
@@ -1479,14 +1516,14 @@
         const mpeOn = Boolean(state.settings && state.settings.shared && state.settings.shared.mpe_enabled);
         root.querySelectorAll(`[data-value-key="${key}"]`).forEach((control) => {
           if (document.activeElement !== control || control.tagName === "SELECT") control.value = value;
-          control.disabled = !state.connected || !state.settings || state.saving || state.refreshing || (midiChannelKey && mpeOn);
+          control.disabled = !state.connected || !state.settings || state.saving || state.refreshing || state.busy || (midiChannelKey && mpeOn);
         });
         root.querySelectorAll(`[data-range-key="${key}"]`).forEach((control) => {
           control.min = spec.min;
           control.max = spec.max;
           control.step = spec.step;
           if (document.activeElement !== control) control.value = value;
-          control.disabled = !state.connected || !state.settings || state.saving || state.refreshing;
+          control.disabled = !state.connected || !state.settings || state.saving || state.refreshing || state.busy;
         });
       }
 
@@ -1501,10 +1538,12 @@
           }
           try {
             const response = await execute();
+            if (!state.connected) return;
             state.writeErrors.delete(key);
             state.conflictRetries.delete(key);
             await acknowledge(response, state.resourceVersions.get(key) === version);
           } catch (error) {
+            if (!state.connected) return;
             if (state.resourceVersions.get(key) === version) {
               const code = error.payload && error.payload.error && error.payload.error.code;
               if (code === "revision_conflict" && !state.conflictRetries.has(key) && (key === "ratio" || key.startsWith("cave:"))) {
@@ -1537,11 +1576,13 @@
         state.conflictRetries.add(key);
         if (key === "ratio") {
           applyRatioSnapshot(normalizeRatio(await request("get")), true);
+          if (!state.connected) return;
           scheduleResource("ratio", commitRatio, true);
         } else {
           const [, side, bankText] = key.split(":");
           const bank = Number(bankText);
           applyCaveBankSnapshot(side, bank, normalizeCave(await request("get_cave", {side, bank})), true);
+          if (!state.connected) return;
           scheduleResource(key, (version) => commitCave(side, bank, version), true);
         }
         renderAll();
@@ -1582,6 +1623,7 @@
               return response;
             },
             (response, current) => {
+              if (!state.settings) return;
               const acknowledged = Number(response.value);
               setAtPath(state.settings, spec.path, acknowledged);
               state.settings.dirty = Boolean(response.dirty);
@@ -1592,6 +1634,7 @@
               if (response.dependencyError) throw response.dependencyError;
             },
             () => {
+              if (!state.settings) return;
               edit.raw = formatNumber(modelValueForKey(key), spec.step);
               syncParameterControls(key);
             });
@@ -1630,8 +1673,12 @@
         if (!state.ratio || resourceVersion("ratio") !== version) return;
         const snapshot = state.ratio.draft.slice();
         enqueueWrite("ratio", version,
-          () => request("set", {expected_revision: state.ratio.revision, ratios: snapshot}),
+          () => {
+            if (!state.ratio) throw new Error(languageText("设备已断开。", "Device disconnected."));
+            return request("set", {expected_revision: state.ratio.revision, ratios: snapshot});
+          },
           (response, current) => {
+            if (!state.ratio) return;
             state.ratio.revision = Number(response.revision);
             state.ratio.values = snapshot.slice();
             state.ratio.dirty = true;
@@ -1642,6 +1689,7 @@
             }
           },
           () => {
+            if (!state.ratio) return;
             state.ratio.draft = state.ratio.values.slice();
             state.ratio.raw = state.ratio.values.map((value) => formatNumber(value, state.ratio.limits.step));
             state.pendingResourceKeys.delete("ratio");
@@ -1660,17 +1708,19 @@
         const mute = bank.draftMute.slice();
         enqueueWrite(key, version,
           () => {
-            if (!state.caveCacheValid) throw new Error(languageText("Cave 状态已失效，请先刷新。", "Cave state is invalid; click Refresh first."));
+            const activeBank = state.cave[side][bankIndex];
+            if (!state.caveCacheValid || !activeBank) throw new Error(languageText("Cave 状态已失效，请先刷新。", "Cave state is invalid; click Refresh first."));
             return request("set_cave", {
               side,
               bank: bankIndex,
-              expected_revision: state.cave[side][bankIndex].revision,
+              expected_revision: activeBank.revision,
               frequencies,
               mute
             });
           },
           (response, current) => {
             const currentBank = state.cave[side][bankIndex];
+            if (!currentBank) return;
             currentBank.revision = Number(response.revision);
             currentBank.frequencies = frequencies.slice();
             currentBank.mute = mute.slice();
@@ -1684,6 +1734,7 @@
           },
           () => {
             const currentBank = state.cave[side][bankIndex];
+            if (!currentBank) return;
             currentBank.draftFrequencies = currentBank.frequencies.slice();
             currentBank.draftMute = currentBank.mute.slice();
             currentBank.raw = currentBank.frequencies.map((value) => formatNumber(value, currentBank.limits.step));
@@ -1710,15 +1761,15 @@
         }
       }
 
-      async function waitForWrites() {
+      async function waitForWrites({ignoreErrors = false} = {}) {
         if (state.pollPromise) await state.pollPromise;
         flushScheduledWrites();
         await state.writeChain;
-        if (state.writeErrors.size) throw new Error(Array.from(state.writeErrors.values()).map(formatError).join("; "));
+        if (!ignoreErrors && state.writeErrors.size) throw new Error(Array.from(state.writeErrors.values()).map(formatError).join("; "));
       }
 
       async function saveConfiguration() {
-        if (!state.connected || state.saving) return;
+        if (!state.connected || state.saving || state.busy) return;
         if (!window.confirm(`${languageText("保存到闪存？", "Save to Flash?")}\n\n${languageText("当前运行配置将写入闪存，重启后保留。", "Current running settings will be written to flash and retained after restart.")}`)) return;
         state.saving = true;
         updateControls();
@@ -1727,7 +1778,10 @@
           await waitForWrites();
           setAlert(copy("正在写入闪存…", "Writing to flash…"), "info");
           await request("save", {}, 6000);
-          if (state.settings) state.settings.dirty = false;
+          if (state.settings) {
+            state.settings.dirty = false;
+            if (state.settings.dirtyAll !== null) state.settings.dirtyAll = false;
+          }
           if (state.ratio) state.ratio.dirty = false;
           for (const side of sides) for (const bank of state.cave[side]) if (bank) bank.dirty = false;
           setAlert(copy("配置已保存到 Wingie2 闪存。", "Configuration saved to Wingie2 flash."), "success");
@@ -1740,25 +1794,37 @@
       }
 
       async function resetFactoryRatio() {
-        if (!state.ratio || !window.confirm(`${languageText("恢复出厂比例？", "Restore Factory Ratio?")}\n\n${languageText("此操作会立即改变运行状态；点击保存后才写入闪存。", "This changes the running state; Save is required to write flash.")}`)) return;
-        await waitForWrites();
-        let response;
+        if (!state.connected || !state.ratio || state.saving || state.refreshing || state.busy) return;
+        if (!window.confirm(`${languageText("恢复出厂比例？", "Restore Factory Ratio?")}\n\n${languageText("此操作会立即改变运行状态；点击保存后才写入闪存。", "This changes the running state; Save is required to write flash.")}`)) return;
+        state.busy = true;
+        updateControls();
         try {
-          response = await request("reset", {expected_revision: state.ratio.revision});
-        } catch (error) {
-          const code = error.payload && error.payload.error && error.payload.error.code;
-          if (code !== "revision_conflict") throw error;
-          applyRatioSnapshot(normalizeRatio(await request("get")), true);
-          response = await request("reset", {expected_revision: state.ratio.revision});
+          await waitForWrites({ignoreErrors: true});
+          if (!state.connected || !state.ratio) return;
+          state.writeErrors.delete("ratio");
+          let response;
+          try {
+            response = await request("reset", {expected_revision: state.ratio.revision});
+          } catch (error) {
+            const code = error.payload && error.payload.error && error.payload.error.code;
+            if (code !== "revision_conflict") throw error;
+            applyRatioSnapshot(normalizeRatio(await request("get")), true);
+            if (!state.connected || !state.ratio) return;
+            response = await request("reset", {expected_revision: state.ratio.revision});
+          }
+          if (!state.connected || !state.ratio) return;
+          state.ratio.revision = Number(response.revision);
+          state.ratio.values = state.ratio.factory.slice();
+          state.ratio.draft = state.ratio.factory.slice();
+          state.ratio.raw = state.ratio.factory.map((value) => formatNumber(value, state.ratio.limits.step));
+          state.ratio.dirty = true;
+          bumpResource("ratio");
+          renderAll();
+          setAlert(copy("已恢复出厂比例；尚未写入闪存。", "Factory Ratio restored; not saved to flash yet."), "success");
+        } finally {
+          state.busy = false;
+          renderAll();
         }
-        state.ratio.revision = Number(response.revision);
-        state.ratio.values = state.ratio.factory.slice();
-        state.ratio.draft = state.ratio.factory.slice();
-        state.ratio.raw = state.ratio.factory.map((value) => formatNumber(value, state.ratio.limits.step));
-        state.ratio.dirty = true;
-        bumpResource("ratio");
-        renderAll();
-        setAlert(copy("已恢复出厂比例；尚未写入闪存。", "Factory Ratio restored; not saved to flash yet."), "success");
       }
 
       function copySlot1ToSlots() {
@@ -1802,13 +1868,13 @@
         const ratio = state.ratio;
         elements.ratioRows.querySelectorAll(".wg-ratio-input").forEach((input, index) => {
           input.setAttribute("aria-label", languageText(`共鸣器 ${index + 1} 比例`, `Resonator ${index + 1} ratio`));
-          input.disabled = !state.connected || !ratio || state.saving || state.refreshing;
+          input.disabled = !state.connected || !ratio || state.saving || state.refreshing || state.busy;
           if (!ratio) input.value = "";
           else if (document.activeElement !== input) input.value = ratio.raw[index];
         });
         elements.ratioRows.querySelectorAll(".wg-ratio-slider").forEach((slider, index) => {
           slider.setAttribute("aria-label", languageText(`共鸣器 ${index + 1} 比例推杆`, `Resonator ${index + 1} ratio slider`));
-          slider.disabled = !state.connected || !ratio || state.saving || state.refreshing;
+          slider.disabled = !state.connected || !ratio || state.saving || state.refreshing || state.busy;
           if (!ratio) return;
           slider.step = ratio.limits.step;
           if (document.activeElement !== slider) {
@@ -1830,19 +1896,20 @@
         root.querySelectorAll(`[data-bank-tabs="${side}"] [data-bank]`).forEach((button) => button.setAttribute("aria-pressed", Number(button.dataset.bank) === bankIndex ? "true" : "false"));
         elements.caveRows[side].querySelectorAll(".wg-frequency-input").forEach((input, index) => {
           input.setAttribute("aria-label", languageText(`${side} 共鸣器 ${index + 1} 频率`, `${side} resonator ${index + 1} frequency`));
-          input.disabled = !state.connected || !state.caveCacheValid || !bank || state.saving || state.refreshing;
+          input.disabled = !state.connected || !state.caveCacheValid || !bank || state.saving || state.refreshing || state.busy;
           if (!bank) input.value = "";
           else if (document.activeElement !== input) input.value = bank.raw[index];
         });
         elements.caveRows[side].querySelectorAll(".wg-mute-input").forEach((input, index) => {
           input.setAttribute("aria-label", languageText(`${side} 共鸣器 ${index + 1} 静音`, `${side} resonator ${index + 1} mute`));
-          input.disabled = !state.connected || !state.caveCacheValid || !bank || state.saving || state.refreshing;
+          input.disabled = !state.connected || !state.caveCacheValid || !bank || state.saving || state.refreshing || state.busy;
           if (bank) input.checked = bank.draftMute[index];
         });
         elements.caveMeta[side].textContent = bank ? `${formatNumber(bank.limits.min, bank.limits.step)}–${formatNumber(bank.limits.max, bank.limits.step)} Hz${bank.dirty ? languageText(" · RAM 未保存", " · RAM unsaved") : languageText(" · 已保存", " · saved")}` : "";
       }
 
       function dirtyCount() {
+        if (!state.connected) return 0;
         let count = state.settings && state.settings.dirty ? 1 : 0;
         if (state.ratio && state.ratio.dirty) count += 1;
         for (const side of sides) for (const bank of state.cave[side]) if (bank && bank.dirty) count += 1;
@@ -1862,7 +1929,7 @@
       function updateControls() {
         updatePollingStatus();
         const ready = state.connected && state.settings && state.ratio && state.caveCacheValid && sides.every((side) => state.cave[side].every(Boolean));
-        const busy = state.saving || state.refreshing;
+        const busy = state.saving || state.refreshing || state.busy;
         elements.factory.disabled = !ready || busy || state.pendingWrites > 0;
         elements.copySlot1.disabled = !ready || busy || state.pendingWrites > 0;
         elements.save.disabled = !ready || busy;
@@ -1962,29 +2029,42 @@
       }
 
       async function importObject(value) {
+        if (!state.connected || state.saving || state.refreshing || state.busy) {
+          throw new Error(languageText("当前有操作正在进行，请稍后重试。", "Another operation is in progress; try again shortly."));
+        }
         const imported = validateImport(clone(value));
         if (!state.caveCacheValid) throw new Error(languageText("Cave 状态已失效；请先刷新。", "Cave state is invalid; click Refresh first."));
-        await waitForWrites();
-        for (const [key, spec] of Object.entries(parameterSpecs)) {
-          const source = valueAtPath(imported.settings, spec.path);
-          if (source !== undefined) scheduleParameter(key, typeof source === "boolean" ? Number(source) : source, false, true);
+        state.busy = true;
+        updateControls();
+        try {
+          await waitForWrites({ignoreErrors: true});
+          if (!state.connected || !state.ratio || !state.caveCacheValid) return;
+          state.writeErrors.clear();
+          for (const [key, spec] of Object.entries(parameterSpecs)) {
+            const source = valueAtPath(imported.settings, spec.path);
+            if (source !== undefined) scheduleParameter(key, typeof source === "boolean" ? Number(source) : source, false, true);
+          }
+          await waitForWrites();
+          if (!state.connected || !state.ratio) return;
+          state.ratio.draft = imported.ratio.ratios.map((value, index) => canonicalize(value, state.ratio.limits) ?? state.ratio.values[index]);
+          state.ratio.raw = state.ratio.draft.map((value) => formatNumber(value, state.ratio.limits.step));
+          scheduleResource("ratio", commitRatio, true);
+          for (const side of sides) {
+            imported.cave[side].forEach((source, bankIndex) => {
+              const bank = state.cave[side][bankIndex];
+              bank.draftFrequencies = source.frequencies.map((value, index) => canonicalize(value, bank.limits) ?? bank.frequencies[index]);
+              bank.raw = bank.draftFrequencies.map((value) => formatNumber(value, bank.limits.step));
+              bank.draftMute = source.mute.map(Boolean);
+              scheduleResource(caveKey(side, bankIndex), (version) => commitCave(side, bankIndex, version), true);
+            });
+          }
+          renderAll();
+          await waitForWrites();
+          setAlert(copy("配置已导入运行状态；保存后才写入闪存。", "Configuration imported into the running state; Save to write flash."), "success");
+        } finally {
+          state.busy = false;
+          renderAll();
         }
-        await waitForWrites();
-        state.ratio.draft = imported.ratio.ratios.map((value, index) => canonicalize(value, state.ratio.limits) ?? state.ratio.values[index]);
-        state.ratio.raw = state.ratio.draft.map((value) => formatNumber(value, state.ratio.limits.step));
-        scheduleResource("ratio", commitRatio, true);
-        for (const side of sides) {
-          imported.cave[side].forEach((source, bankIndex) => {
-            const bank = state.cave[side][bankIndex];
-            bank.draftFrequencies = source.frequencies.map((value, index) => canonicalize(value, bank.limits) ?? bank.frequencies[index]);
-            bank.raw = bank.draftFrequencies.map((value) => formatNumber(value, bank.limits.step));
-            bank.draftMute = source.mute.map(Boolean);
-            scheduleResource(caveKey(side, bankIndex), (version) => commitCave(side, bankIndex, version), true);
-          });
-        }
-        renderAll();
-        await waitForWrites();
-        setAlert(copy("配置已导入运行状态；保存后才写入闪存。", "Configuration imported into the running state; Save to write flash."), "success");
       }
 
       async function downloadExport() {
@@ -2018,9 +2098,11 @@
       elements.disconnect.addEventListener("click", () => disconnect(true));
       if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
         navigator.serial.addEventListener("disconnect", event => {
-          if (state.port && event.target === state.port) {
-            setAlert(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), "warning");
-            disconnect(false);
+          if (state.port && event.target === state.port && !state.disconnecting) {
+            disconnect(false).then(
+              (released) => setAlert(withReleaseNotice(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), released), "warning"),
+              () => setAlert(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), "warning")
+            );
           }
         });
       }
@@ -2042,15 +2124,23 @@
 
       root.addEventListener("focusin", (event) => {
         const key = event.target.dataset.valueKey;
-        if (key && parameterSpecs[key]) editFor(key).focused = true;
+        if (key && parameterSpecs[key] && state.connected && state.settings) editFor(key).focused = true;
       });
 
       root.addEventListener("focusout", (event) => {
         const key = event.target.dataset.valueKey;
         if (key && parameterSpecs[key]) {
-          const edit = editFor(key);
-          edit.focused = false;
-          if (canonicalize(edit.raw, parameterSpecs[key]) === null) edit.raw = formatNumber(modelValueForKey(key), parameterSpecs[key].step);
+          if (!state.connected || !state.settings) {
+            state.edits.delete(key);
+          } else {
+            const edit = editFor(key);
+            edit.focused = false;
+            if (canonicalize(edit.raw, parameterSpecs[key]) === null) {
+              edit.raw = formatNumber(modelValueForKey(key), parameterSpecs[key].step);
+              edit.sentVersion = edit.version;
+              if (!edit.timer && state.pendingWrites === 0) state.edits.delete(key);
+            }
+          }
           syncParameterControls(key);
         }
         const ratio = event.target.closest && event.target.closest(".wg-ratio-input");
@@ -2064,9 +2154,11 @@
         if (cave) {
           const side = cave.dataset.caveInput.split(":")[0];
           const bank = state.cave[side][state.selectedBank[side]];
-          const index = Number(cave.dataset.index);
-          bank.focused[index] = false;
-          if (canonicalize(bank.raw[index], bank.limits) === null) bank.raw[index] = formatNumber(bank.draftFrequencies[index], bank.limits.step);
+          if (bank) {
+            const index = Number(cave.dataset.index);
+            bank.focused[index] = false;
+            if (canonicalize(bank.raw[index], bank.limits) === null) bank.raw[index] = formatNumber(bank.draftFrequencies[index], bank.limits.step);
+          }
           renderCave(side);
         }
       });
@@ -2090,6 +2182,7 @@
           if (!mute) return;
           const bankIndex = state.selectedBank[side];
           const bank = state.cave[side][bankIndex];
+          if (!bank) return;
           bank.draftMute[Number(mute.dataset.index)] = mute.checked;
           scheduleResource(caveKey(side, bankIndex), (version) => commitCave(side, bankIndex, version), true);
         });
