@@ -95,8 +95,9 @@ owner); other member CCs are not mapped.</p>
 <h2 id="the-mpe-switch">The MPE Switch</h2>
 <p>MPE is governed by a single switch, exposed as <code>mpe_enabled</code> in the USB configuration page
 (config schema 6) and stored in flash. Factory default: <strong>off</strong>. The switch is the only zone
-authority: MCM (RPN 6 on Channel 1) may resize the zone while the switch is on and is ignored
-while the switch is off. A restart restores the switched layout.</p>
+authority: MCM (RPN 6) is always ignored, so the zone stays fixed across Channels 2–16 while
+the switch is on. RPN 0 (Pitch Bend sensitivity) is still accepted on Manager and Member
+Channels.</p>
 <h3 id="switch-off-—-conventional-routing">Switch off — conventional routing</h3>
 <p>No zone exists. Channels 1–16 are all conventional and follow the configurable Left/Right/Both
 routing (factory defaults: Left 1, Right 2, Both 3). Notes on channels not assigned to a route
@@ -129,6 +130,11 @@ control stops after its matching Note Off, while the last pitch remains latched 
 Pitch Bend remains active.</li>
 <li>Note Off is routed by (channel, note) ownership across both sides. A Note On with velocity 0
 is treated as Note Off.</li>
+<li><strong>CC 123 (All Notes Off)</strong> releases active voices on the target channel (or across the whole
+zone when sent on Manager Channel 1).</li>
+<li><strong>CC 121 (Reset All Controllers)</strong> resets Pitch Bend, Channel Pressure, and CC 74 to zero on
+the target channel (or across the whole zone when sent on Manager Channel 1) without changing
+RPN 0 Pitch Bend sensitivity.</li>
 </ul>
 <p>Member Pitch Bend defaults to ±48 semitones and Manager Pitch Bend defaults to ±2 semitones. RPN 0
 is accepted on Manager and Member Channels; a Member range received on one channel applies to

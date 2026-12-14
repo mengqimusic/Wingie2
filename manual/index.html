@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
-  <title>Wingie2 用户手册 · Manual · v4</title>
+  <title>Wingie2 用户手册 · Manual · v4.31</title>
   <style>
   :root { color-scheme: light; }
   html { box-sizing: border-box; }
@@ -97,7 +97,7 @@
 <body>
   <script src="../nav.js"></script>
   <div id="content-zh"><div class="wingie-manual">
-<h1 id="小羽二代-wingie2-用户手册-·-v430">小羽二代 Wingie2 用户手册 · v4.30</h1>
+<h1 id="小羽二代-wingie2-用户手册-·-v431">小羽二代 Wingie2 用户手册 · v4.31</h1>
     <div class="wg-manual-bar"><button class="wg-manual-lang" type="button">中文 / EN</button></div>
 
 <blockquote>
@@ -229,7 +229,7 @@
 <ul>
 <li><strong>三复音</strong>：9 个共鸣器分为 3 组 Voice（Voice 1 用共鸣器 1/2/3，Voice 2 用 4/5/6，Voice 3 用 7/8/9）。按一个音符占用一个 Voice，3 组 Voice 全占时替换最老的一个。</li>
 <li><strong>左右共用同一份比例</strong>：左右声道使用同一组 9 个比例，只是基频（八度）不同。出厂比例为 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 / 9。</li>
-<li><strong>比例范围</strong>：0.125 至 32.0，步进 0.001。频率被限制在 16.00–16000.00 Hz。比例通过 <a href="#9-usb-%E7%BD%91%E9%A1%B5%E9%85%8D%E7%BD%AE">USB 网页配置</a> 或 MIDI 调整。</li>
+<li><strong>比例范围</strong>：0.125 至 32.0，步进 0.001。频率被限制在 16.00–16000.00 Hz。比例通过 <a href="#9-usb-%E7%BD%91%E9%A1%B5%E9%85%8D%E7%BD%AE">USB 网页配置</a> 调整。</li>
 </ul>
 <p>进入比例模式有三种方式：</p>
 <ol>
@@ -255,19 +255,19 @@
 <li>右通道音序器阈值</li>
 <li>左通道音序器阈值</li>
 </ul>
-<p><strong>在面板上设定</strong>：按住对应声道的模式按键，再按音符按键选择阈值。按键从 C 到 B 按半音阶排列，对应 12 档——C 为最低，B 为最高。</p>
+<p><strong>在面板上设定</strong>：按住<strong>左声道</strong>的模式按键，再按左或右音符键盘选择对应声道的阈值（左键盘设左阈值，右键盘设右阈值）。按键从 C 到 B 按半音阶排列，对应 12 档——C 为最低，B 为最高。</p>
 <p><img src="img/seq_threshold.jpg" alt="音序器阈值面板操作"></p>
-<p>阈值也可由 MIDI CC 或 <a href="#9-usb-%E7%BD%91%E9%A1%B5%E9%85%8D%E7%BD%AE">USB 网页配置</a> 设置（对应&quot;输入阈值&quot;字段）。</p>
+<p>阈值也可通过 <a href="#9-usb-%E7%BD%91%E9%A1%B5%E9%85%8D%E7%BD%AE">USB 网页配置</a> 设置（对应&quot;输入阈值&quot;字段）。</p>
 <h2 id="7-前级与后级增益">7. 前级与后级增益</h2>
 <p>过载效果器（clipper）的前级和后级增益可以分别调节：</p>
 <ul>
 <li><strong>后级增益</strong>：共鸣器音量</li>
 <li><strong>前级增益</strong>：调节饱和度</li>
 </ul>
-<p><strong>在面板上设定</strong>：按住对应声道的模式按键，再按音符按键选择增益。按键从 C 到 B 按半音阶排列，对应 12 档——C 为最低，B 为最高。</p>
+<p><strong>在面板上设定</strong>：按住<strong>右声道</strong>的模式按键，再按左或右音符键盘选择增益（左键盘设前级增益，右键盘设后级增益）。按键从 C 到 B 按半音阶排列，对应 12 档——C 为最低，B 为最高。</p>
 <p><img src="img/clip_gain.jpg" alt="前级与后级增益面板操作"></p>
 <p>调节前级增益获得想要的音色，然后调节后级增益获得舒适的干湿比控制响应。</p>
-<p>增益也可由 MIDI CC 或 <a href="#9-usb-%E7%BD%91%E9%A1%B5%E9%85%8D%E7%BD%AE">USB 网页配置</a> 设置。</p>
+<p>增益也可通过 <a href="#9-usb-%E7%BD%91%E9%A1%B5%E9%85%8D%E7%BD%AE">USB 网页配置</a> 设置。</p>
 <h2 id="8-midi-通道与控制信息">8. MIDI 通道与控制信息</h2>
 <p>小羽可以被 MIDI 控制。MIDI 接口按照 MMA 标准设计，请使用标准 MIDI 连线。</p>
 <p><img src="img/midi_wiring.jpg" alt="标准 MIDI 连线"></p>
@@ -696,6 +696,10 @@
 <li>微信扫码，关注个人公众号「合成少数派」</li>
 </ul>
 <h2 id="17-版本说明">17. 版本说明</h2>
+<p><strong>v4.31</strong> 相对 v4.30 的变化：</p>
+<ul>
+<li>修复多处音频、替代律制与山洞存储、按键及 MPE 衰减问题，消除上电杂音；MPE 固定覆盖全部 16 通道，并新增 CC 123 / CC 121 复位支持。</li>
+</ul>
 <p><strong>v4.30</strong> 相对 v4.20 的变化：</p>
 <ul>
 <li>压力表情改为 Channel Pressure（0xD0）和 CC 74 分别负责一半行程（共每音 +2 秒，单音模式 +6 秒），适配 Osmose 类控制器。非 MPE 模式下，路由通道的 Channel Pressure 和 CC 74 仍作用于整侧。响应曲线由指数改为线性。</li>
@@ -733,7 +737,7 @@
 
   </div></div>
   <div id="content-en"><div class="wingie-manual">
-<h1 id="wingie2-user-manual-·-v430">Wingie2 User Manual · v4.30</h1>
+<h1 id="wingie2-user-manual-·-v431">Wingie2 User Manual · v4.31</h1>
     <div class="wg-manual-bar"><button class="wg-manual-lang" type="button">中文 / EN</button></div>
 
 <blockquote>
@@ -865,7 +869,7 @@
 <ul>
 <li><strong>3-voice polyphony</strong>: The 9 resonators are divided into three Voices (Voice 1 uses resonators 1/2/3, Voice 2 uses 4/5/6, Voice 3 uses 7/8/9). Each note press occupies one voice; when all three are active, the oldest is replaced.</li>
 <li><strong>Shared ratio profile</strong>: Both channels share the same 9 ratios; only the fundamental (octave) differs. Factory ratios are 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 / 9.</li>
-<li><strong>Ratio range</strong>: 0.125 to 32.0, step 0.001. Frequencies are clamped to 16.00–16000.00 Hz. Ratios are adjusted via <a href="#9-usb-web-configuration">USB Web Configuration</a> or MIDI.</li>
+<li><strong>Ratio range</strong>: 0.125 to 32.0, step 0.001. Frequencies are clamped to 16.00–16000.00 Hz. Ratios are adjusted via <a href="#9-usb-web-configuration">USB Web Configuration</a>.</li>
 </ul>
 <p>There are three ways to enter Ratio Mode:</p>
 <ol>
@@ -891,19 +895,19 @@
 <li>Right channel sequencer threshold</li>
 <li>Left channel sequencer threshold</li>
 </ul>
-<p><strong>Setting on the panel</strong>: Hold the Mode button for the corresponding channel, then press a note button to select the threshold. The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.</p>
+<p><strong>Setting on the panel</strong>: Hold the <strong>left</strong> Mode button, then press a note button on the left or right keyboard to set that channel's threshold (left keyboard sets left threshold, right keyboard sets right threshold). The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.</p>
 <p><img src="img/seq_threshold.jpg" alt="Sequencer threshold panel operations"></p>
-<p>Thresholds can also be set via MIDI CC or <a href="#9-usb-web-configuration">USB Web Configuration</a> (the &quot;Input Threshold&quot; fields).</p>
+<p>Thresholds can also be set via <a href="#9-usb-web-configuration">USB Web Configuration</a> (the &quot;Input Threshold&quot; fields).</p>
 <h2 id="7-pre-and-post-clip-gain">7. Pre and Post Clip Gain</h2>
 <p>The clipper's pre-gain and post-gain can be adjusted independently:</p>
 <ul>
 <li><strong>Post gain</strong>: resonator volume</li>
 <li><strong>Pre gain</strong>: adjusts saturation</li>
 </ul>
-<p><strong>Setting on the panel</strong>: Hold the Mode button for the corresponding channel, then press a note button to select the gain. The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.</p>
+<p><strong>Setting on the panel</strong>: Hold the <strong>right</strong> Mode button, then press a note button on the left or right keyboard to set the gain (left keyboard sets pre gain, right keyboard sets post gain). The buttons are arranged chromatically from C to B, covering 12 steps—C is the lowest, B is the highest.</p>
 <p><img src="img/clip_gain.jpg" alt="Pre and post clip gain panel operations"></p>
 <p>Adjust the pre gain for the desired tone, then adjust the post gain for a comfortable dry/wet control response.</p>
-<p>Gain can also be set via MIDI CC or <a href="#9-usb-web-configuration">USB Web Configuration</a>.</p>
+<p>Gain can also be set via <a href="#9-usb-web-configuration">USB Web Configuration</a>.</p>
 <h2 id="8-midi-channels-and-control-messages">8. MIDI Channels and Control Messages</h2>
 <p>Wingie2 can be controlled via MIDI. The MIDI interface follows the MMA standard; use standard MIDI cables.</p>
 <p><img src="img/midi_wiring.jpg" alt="Standard MIDI wiring"></p>
@@ -1331,6 +1335,10 @@
 <li>Instagram: instagram.com/mengqimusic</li>
 </ul>
 <h2 id="17-version-notes">17. Version Notes</h2>
+<p>Changes in <strong>v4.31</strong> compared to v4.30:</p>
+<ul>
+<li>Fixes multiple audio, alternate-tuning/Cave persistence, key, and MPE decay issues, and removes the power-on pop; MPE now stays locked to all 16 channels and adds CC 123 / CC 121 reset support.</li>
+</ul>
 <p>Changes in <strong>v4.30</strong> compared to v4.20:</p>
 <ul>
 <li>Pressure expression now has Channel Pressure (0xD0) and CC 74 each covering half of the travel (+2s per note in total, +6s in single-note modes), matching Osmose-class controllers. Outside MPE mode, Channel Pressure and CC 74 on routed channels still apply to the side as a whole. The response curve is now linear instead of exponential.</li>

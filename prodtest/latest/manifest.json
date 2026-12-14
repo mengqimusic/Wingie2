@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Wingie2",
-  "version": "v4.30",
+  "version": "v4.31",
   "chipFamily": "ESP32",
   "esptoolJs": "0.6.0",
   "flash": {
@@ -20,31 +20,31 @@
   "parts": [
     {
       "name": "bootloader",
-      "path": "Wingie2-v4.30.bootloader.bin",
+      "path": "Wingie2-v4.31.bootloader.bin",
       "offset": 4096,
       "size": 18880,
       "sha256": "045f6e4915a6e6bbe6a44a55c59bc8f69d2be0a59b82b27bf3499dca5d0dc92c"
     },
     {
       "name": "partitions",
-      "path": "Wingie2-v4.30.partitions.bin",
+      "path": "Wingie2-v4.31.partitions.bin",
       "offset": 32768,
       "size": 3072,
       "sha256": "efba4421982bd177695a2e2091828fe3b6aa42076be3844a84f0fb08085cead4"
     },
     {
       "name": "boot_app0",
-      "path": "Wingie2-v4.30.boot_app0.bin",
+      "path": "Wingie2-v4.31.boot_app0.bin",
       "offset": 57344,
       "size": 8192,
       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
     },
     {
       "name": "app",
-      "path": "Wingie2-v4.30.app.bin",
+      "path": "Wingie2-v4.31.app.bin",
       "offset": 65536,
-      "size": 1217472,
-      "sha256": "1aebfeeb120b3d0474585026922e91207f75bdaa4ce8ff315a04aeb66d1f8260"
+      "size": 1222800,
+      "sha256": "722e1da73597fa3b24a1dbebe871cd67936a88353c0d87d6ebea19382d739627"
     }
   ]
 }

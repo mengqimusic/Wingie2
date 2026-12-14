@@ -9,7 +9,7 @@
     { label: "手册 / Manual", href: "../manual/", match: "/manual/" },
     { label: "配置 / Configuration", href: "../config/", match: "/config/" },
     // 每次发版同步改 href 与 match 为新 vX.Y/ 目录；只有最新目录命中选中态。
-    { label: "最新固件 / Latest Firmware", href: "../v4.30/", match: "/v4.30/" }
+    { label: "最新固件 / Latest Firmware", href: "../v4.31/", match: "/v4.31/" }
   ];
 
   var path = location.pathname;

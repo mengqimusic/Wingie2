@@ -105,7 +105,7 @@
 its Note On. Wingie2 tracks that pre-note value and applies it to the allocated Poly or Ratio voice, or to
 the current String or Bar note. The Member Pitch Bend range defaults to ±48 semitones and follows RPN 0.</p>
 <p>MPE Pitch Bend is applied after Wingie2's internal tuning. Select Standard in the USB configuration page
-when the MIDI source should be the only tuning authority. The MPE zone layout (Manager Channel 1, Member Channels 2–7, alternating sides) is documented in
+when the MIDI source should be the only tuning authority. The MPE zone layout (Manager Channel 1, Member Channels 2–16, alternating sides) is documented in
 <a href="MPE.html"><code>MPE.md</code></a>. Leaving an internal alternate tuning enabled
 adds the source's Pitch Bend offset to the internally tuned note rather than replacing it. Cave mode does
 not respond to Pitch Bend.</p>
@@ -241,21 +241,21 @@ not respond to Pitch Bend.</p>
 </tbody>
 </table>
 </div><h2 id="enablingdisabling-alternate-tuning-using-usb-configuration">Enabling/Disabling Alternate Tuning using USB configuration</h2>
-<p>The current USB configuration page requires Wingie2 <code>config schema 3</code> firmware. When it connects, it
+<p>The current USB configuration page requires Wingie2 <code>config schema 6</code> firmware. When it connects, it
 reads the current Tuning and Global Tuning (A3) values as part of one complete device snapshot. Select
 Standard to disable alternate tuning, or select one of the eight alternate tunings to enable it. A
 valid edit changes the running instrument immediately; there is no Apply step.</p>
-<p>The page does not continuously synchronize changes made from the hardware or MIDI. Use Refresh to
-read a new complete snapshot after changing tuning outside the page.</p>
+<p>While idle, the page automatically polls the device every second to sync changes made from the
+hardware or MIDI. You can also click Refresh at any time to re-read a full snapshot immediately.</p>
 <h2 id="caves-in-alternate-tuning">Caves in Alternate Tuning</h2>
 <p>When you enable alternate tuning, the caves are also tuned to match the tuning you selected. In
-<code>config schema 3</code> firmware, Cave frequencies cover <code>16.00–16000.00 Hz</code> and are edited and stored at
+<code>config schema 6</code> firmware, Cave frequencies cover <code>16.00–16000.00 Hz</code> and are edited and stored at
 <code>0.01 Hz</code> resolution.</p>
 <p>In order to accommodate all 12 pitches, the caves are arranged so that the left channel uses the even-numbered scale tones, covering one and one-third octaves:</p>
 <pre><code>C, D, E, F#, G#, A#, C', D', E'
 </code></pre>
 <p>The right channel uses the odd-numbered scale tones, also covering one and one-third octaves:</p>
-<pre><code>C#, D#, F, G, A, B, A#, C#', D#', F'
+<pre><code>C#, D#, F, G, A, B, C#', D#', F'
 </code></pre>
 <p>The three-position toggles switch between three octaves, similar to Poly, String and Bar modes. However, the left and right caves are always in the same octave, so that all scale pitches are covered across the two sides.</p>
 <h2 id="saving-the-tuning-setting">Saving the tuning setting</h2>
