@@ -243,17 +243,17 @@ class RatioModeReferenceTest(unittest.TestCase):
             firmware,
             "void apply_channel_mode_change",
         )
-        save_blink_end_block = extract_braced_block(control, "if (!led_blink)")
+        save_blink_end_block = extract_braced_block(control, "if (!blinkActive)")
         ratio_cycle_block = extract_braced_block(
             control,
-            "if (!save_routine_flag && !led_blink)",
+            "if (!save_routine_flag && !blinkActive)",
         )
 
         self.assertIn("#define RATIO_LED_INTERVAL 500", firmware)
         self.assertIn("ledColor[4]", firmware)
         self.assertIn("uint8_t ratio_led_phase[2] = {0, 0};", firmware)
         self.assertIn(
-            "ledColor[(ratio_led_phase[ch] & 1) ? STRING_MODE : POLY_MODE]",
+            "ledColor[(phase & 1) ? STRING_MODE : POLY_MODE]",
             led_block,
         )
         self.assertIn("apply_channel_mode_change(ch);", mode_change_block)
@@ -266,7 +266,7 @@ class RatioModeReferenceTest(unittest.TestCase):
         self.assertIn("ratio_led_timer[ch] = changedAt;", channel_mode_block)
         self.assertIn("ratio_led_timer[ch] = currentMillis;", save_blink_end_block)
         self.assertIn(
-            "currentMillis - ratio_led_timer[ch] >= RATIO_LED_INTERVAL",
+            "static_cast<int32_t>(currentMillis - ratio_led_timer[ch]) >= RATIO_LED_INTERVAL",
             ratio_cycle_block,
         )
         self.assertIn("ratio_led_timer[ch] = currentMillis;", ratio_cycle_block)

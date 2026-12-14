@@ -1,5 +1,29 @@
 #include "device_state.h"
 
+namespace {
+
+void applyAw0Snapshot(uint16_t bits) {
+  for (int i = 0; i < 16; i++) {
+    const bool value = (bits >> i) & 1u;
+    if (i < 8) key[0][7 - i] = value;
+    else if (i < 12) key[0][11 - i + 8] = value;
+    else key[1][i - 12] = value;
+  }
+}
+
+void applyAw1Snapshot(uint16_t bits) {
+  for (int i = 0; i < 4; i++) {
+    key[1][3 - i + 4] = (bits >> i) & 1u;
+  }
+  for (int i = 8; i < 12; i++) {
+    key[1][11 - i + 8] = (bits >> i) & 1u;
+  }
+  modeButtonState[0] = (bits >> modePin[0]) & 1u;
+  modeButtonState[1] = (bits >> modePin[1]) & 1u;
+}
+
+}  // namespace
+
 void control(void *pvParameters) {
   Serial.print("control running on core ");
   Serial.println(xPortGetCoreID());
@@ -36,10 +60,9 @@ void control(void *pvParameters) {
     aw1.enableInterrupt(i, true);
   }
 
-  for (int i = 0; i < 16; i += 8) {  // anti-stuck
-    bool tmp = aw0.digitalRead(i);
-    tmp = aw1.digitalRead(i);
-  }
+  // 读取整 16-bit 端口快照清初始中断标志（B-32）
+  (void)aw0.inputGPIO();
+  (void)aw1.inputGPIO();
 
   attachInterrupt(digitalPinToInterrupt(intn[0]), Pressed0, FALLING);
   attachInterrupt(digitalPinToInterrupt(intn[1]), Pressed1, FALLING);
@@ -53,22 +76,26 @@ void control(void *pvParameters) {
     Serial.printf("AC101 : Init failed (err %d), retry %d/5\n", acError, attempt);
     delay(100);
   }
-  if (acError == ESP_OK) Serial.println("AC101 : Connected");
+  const bool acReady = (acError == ESP_OK);
+  if (acReady) Serial.println("AC101 : Connected");
   else Serial.printf("AC101 : Init failed (err %d), continuing without codec\n", acError);
 
-  acWriteReg(ADC_SRCBST_CTRL, MIC_BOOST);
-  acWriteReg(OMIXER_BST1_CTRL, 0x56DB);
+  source = !((aw1.inputGPIO() >> sourcePin) & 1u);
 
-  ac.SetVolumeHeadphone(volume);
-  ac.SetVolumeSpeaker(0);
+  if (acReady) {
+    acWriteReg(ADC_SRCBST_CTRL, MIC_BOOST);
+    acWriteReg(OMIXER_BST1_CTRL, 0x56DB);
 
-  acWriteReg(OMIXER_SR, 0x0102);      // 摆正左右通道 : 左 DAC -> 左输出 右 DAC -> 右输出
-  acWriteReg(DAC_VOL_CTRL, DAC_VOL);  // 左右通道输出音量 A0 = 0dB A4 = 3dB
+    ac.SetVolumeHeadphone(volume);
+    ac.SetVolumeSpeaker(0);
 
-  source = !aw1.digitalRead(sourcePin);
-  acWriteReg(ADC_SRC, sources[source]);
+    acWriteReg(OMIXER_SR, 0x0102);      // 摆正左右通道 : 左 DAC -> 左输出 右 DAC -> 右输出
+    acWriteReg(DAC_VOL_CTRL, DAC_VOL);  // 左右通道输出音量 A0 = 0dB A4 = 3dB
 
-  ac.DumpRegisters();
+    acWriteReg(ADC_SRC, sources[source]);
+
+    ac.DumpRegisters();
+  }
 
   //
   // Hardware Init End
@@ -307,28 +334,15 @@ void control(void *pvParameters) {
     set_mode_led(ch);
   }
 
-  oct[0] = -!aw1.digitalRead(lOctPin[0]) + !aw1.digitalRead(lOctPin[1]);
-  oct[1] = -!aw1.digitalRead(rOctPin[0]) + !aw1.digitalRead(rOctPin[1]);
-
   //
   // Key Init State Read 用来面对，开机时有些键是被按着的情况
   //
-  for (int i = 0; i < 16; i++) {
-    bool tmp = aw0.digitalRead(i);
-    if (i < 8) key[0][7 - i] = tmp;
-    else if (i < 12 && i > 7) key[0][11 - i + 8] = tmp;
-    else key[1][i - 12] = tmp;
-  }
-
-  for (int i = 0; i < 4; i++) {
-    bool tmp = aw1.digitalRead(i);
-    key[1][3 - i + 4] = tmp;
-  }
-
-  for (int i = 8; i < 12; i++) {
-    bool tmp = aw1.digitalRead(i);
-    key[1][11 - i + 8] = tmp;
-  }
+  const uint16_t initAw0Bits = aw0.inputGPIO();
+  uint16_t aw1PrevBits = aw1.inputGPIO();
+  oct[0] = -!((aw1PrevBits >> lOctPin[0]) & 1u) + !((aw1PrevBits >> lOctPin[1]) & 1u);
+  oct[1] = -!((aw1PrevBits >> rOctPin[0]) & 1u) + !((aw1PrevBits >> rOctPin[1]) & 1u);
+  applyAw0Snapshot(initAw0Bits);
+  applyAw1Snapshot(aw1PrevBits);
 
   for (int ch = 0; ch < 2; ch++) {
     for (int i = 0; i < 12; i++) keyPrev[ch][i] = key[ch][i];
@@ -339,8 +353,6 @@ void control(void *pvParameters) {
   //    - right button held: disable alternate tuning and revert to standard tuning
   //    - both buttons held: clear prefs and restart clean
 
-  modeButtonState[0] = aw1.digitalRead(4);
-  modeButtonState[1] = aw1.digitalRead(7);
   const int loadedTuning = use_alt_tuning ? alt_tuning_index : -1;
 
   if (!modeButtonState[0] && !modeButtonState[1]) {
@@ -408,6 +420,11 @@ void control(void *pvParameters) {
   // 所有 DSP 参数与编解码器静音态就绪后再启动音频任务，避免开机热增益爆音
   dsp.start();
   startupMillis = millis();
+  routineReadTimer = startupMillis;
+  if (!acReady) {
+    volume = 63;
+    startup = false;
+  }
   serial_config_ready = true;
 
   for (;;) {
@@ -421,93 +438,136 @@ void control(void *pvParameters) {
     // startup
     //
     if (startup) {
-      if (currentMillis - startupMillis > 25) {
+      if (static_cast<int32_t>(currentMillis - startupMillis) > 25) {
         startupMillis = currentMillis;
         if (volume < 63) {
           volume += 1;
-          ac.SetVolumeHeadphone(volume);
-        } else startup = false;
+          if (acReady) ac.SetVolumeHeadphone(volume);
+        } else {
+          bool applyPendingDecay[2] = {false, false};
+          float pendingDecayValue[2] = {0.1f, 0.1f};
+          taskENTER_CRITICAL(&g_deviceMux);
+          startup = false;
+          for (int ch = 0; ch < 2; ch++) {
+            if (startupMidiDecayPending[ch]) {
+              startupMidiDecayPending[ch] = false;
+              applyPendingDecay[ch] = true;
+              pendingDecayValue[ch] = startupMidiDecayValue[ch];
+            }
+          }
+          taskEXIT_CRITICAL(&g_deviceMux);
+          for (int ch = 0; ch < 2; ch++) {
+            if (applyPendingDecay[ch]) set_fader_decay(ch, pendingDecayValue[ch]);
+          }
+        }
       }
     }
 
     //
-    // 9523 Anti-Stuck
+    // 9523 Anti-Stuck：整 16-bit 快照同步回写 key[][]（B-32）
     //
-    if (currentMillis - routineReadTimer > 500) {
+    if (static_cast<int32_t>(currentMillis - routineReadTimer) > 500) {
       routineReadTimer = currentMillis;
-      for (int i = 0; i < 16; i += 8) {
-        bool tmp = aw0.digitalRead(i);
-        tmp = aw1.digitalRead(i);
-      }
+      an[0] = 0;
+      applyAw0Snapshot(aw0.inputGPIO());
+      keyChanged = true;
     }
 
 
     //
     // Interface Reading
     //
+    int rawPots[3];
     for (int i = 0; i < 3; i++) {
-      potValRealtime[i] = analogRead(potPin[i]);
-      int difference = abs(potValRealtime[i] - potValSampled[i]);
-      if (!potReadValid) potValSampled[i] = potValRealtime[i];
-      if (!realtime_value_valid[i])
-        if (difference > slider_movement_detect) realtime_value_valid[i] = true;
-      if (potReadValid) {
-        bool moving = difference > slider_movement_detect;
-        if (moving && !potMoving[i]) controlActivity.pot[i]++;
-        potMoving[i] = moving;
+      rawPots[i] = analogRead(potPin[i]);
+    }
+
+    bool applyPot[3] = {false, false, false};
+    bool isStartup = false;
+    taskENTER_CRITICAL(&g_deviceMux);
+    for (int i = 0; i < 3; i++) {
+      potValRealtime[i] = rawPots[i];
+      if (!potReadValid) {
+        potValSampled[i] = rawPots[i];
+        potActivityRef[i] = rawPots[i];
       }
+      const int difference = abs(rawPots[i] - potValSampled[i]);
+      if (!realtime_value_valid[i] && difference > slider_movement_detect) {
+        realtime_value_valid[i] = true;
+        if (i == DECAY) {
+          startupMidiDecayPending[0] = false;
+          startupMidiDecayPending[1] = false;
+        }
+      }
+      if (potReadValid) {
+        const int activityDiff = abs(rawPots[i] - potActivityRef[i]);
+        if (activityDiff > slider_movement_detect) {
+          controlActivity.pot[i]++;
+          potActivityRef[i] = rawPots[i];
+          potMoving[i] = true;
+        } else {
+          potMoving[i] = false;
+        }
+      }
+      applyPot[i] = realtime_value_valid[i];
     }
     potReadValid = true;
+    isStartup = startup;
+    taskEXIT_CRITICAL(&g_deviceMux);
 
-    float Mix = potValRealtime[0] / 4095.;
-    if (realtime_value_valid[MIX]) {
-      dsp.setParamValue("mix0", Mix);
-      dsp.setParamValue("mix1", Mix);
+    float Mix = rawPots[0] / 4095.;
+    if (applyPot[MIX]) {
+      set_mix_target(0, Mix);
+      set_mix_target(1, Mix);
     }
 
-    float Decay = (potValRealtime[1] / 4095.) * 9.9 + 0.1;
+    float Decay = (rawPots[1] / 4095.) * 9.9 + 0.1;
     Decay = fscale(0.1, 10., 0.1, 10., Decay, -3.25);
-    if (realtime_value_valid[DECAY] && !startup) {
+    if (applyPot[DECAY] && !isStartup) {
       set_fader_decay(0, Decay);
       set_fader_decay(1, Decay);
     }
 
-    float Volume = potValRealtime[2] / 4095.;
-    if (realtime_value_valid[VOL]) {
-      dsp.setParamValue("volume0", Volume);
-      dsp.setParamValue("volume1", Volume);
+    float Volume = rawPots[2] / 4095.;
+    if (applyPot[VOL]) {
+      set_volume_target(0, Volume);
+      set_volume_target(1, Volume);
     }
 
-    bool sourceSwitchPos = !aw1.digitalRead(sourcePin);
+    const uint16_t aw1Bits = aw1.inputGPIO();
+    bool sourceSwitchPos = !((aw1Bits >> sourcePin) & 1u);
 
+    currentMillis = millis();
 
     //
     // source change
     //
     if (sourceSwitchPos != source) {
+      taskENTER_CRITICAL(&g_deviceMux);
       controlActivity.sourceSwitch++;
+      taskEXIT_CRITICAL(&g_deviceMux);
       source = sourceSwitchPos;
       sourceChanged = true;
-      ac.SetVolumeHeadphone(0);
+      if (acReady) ac.SetVolumeHeadphone(0);
       dsp.setParamValue("/Wingie/left/mode_changed", 1);
       dsp.setParamValue("/Wingie/right/mode_changed", 1);
       sourceChangedMillis = currentMillis;
     }
 
     if (sourceChanged) {
-      if (currentMillis - sourceChangedMillis > 5) {
+      if (static_cast<int32_t>(currentMillis - sourceChangedMillis) > 5) {
         sourceChanged = false;
         sourceChanged2 = true;
-        acWriteReg(ADC_SRC, sources[source]);
+        if (acReady) acWriteReg(ADC_SRC, sources[source]);
         apply_line_input_mono();
         sourceChangedMillis = currentMillis;
       }
     }
 
     if (sourceChanged2) {
-      if (currentMillis - sourceChangedMillis > 50) {
+      if (static_cast<int32_t>(currentMillis - sourceChangedMillis) > 50) {
         sourceChanged2 = false;
-        ac.SetVolumeHeadphone(volume);
+        if (acReady) ac.SetVolumeHeadphone(volume);
         dsp.setParamValue("/Wingie/left/mode_changed", 0);
         dsp.setParamValue("/Wingie/right/mode_changed", 0);
       }
@@ -516,12 +576,14 @@ void control(void *pvParameters) {
     //
     // oct change
     //
-    bool octPressed[2][2] = {{!aw1.digitalRead(lOctPin[0]), !aw1.digitalRead(lOctPin[1])},
-                             {!aw1.digitalRead(rOctPin[0]), !aw1.digitalRead(rOctPin[1])}};
+    bool octPressed[2][2] = {{!((aw1Bits >> lOctPin[0]) & 1u), !((aw1Bits >> lOctPin[1]) & 1u)},
+                             {!((aw1Bits >> rOctPin[0]) & 1u), !((aw1Bits >> rOctPin[1]) & 1u)}};
     for (int ch = 0; ch < 2; ch++) {
       for (int i = 0; i < 2; i++) {
         if (octButtonPrevValid && octPressed[ch][i] && !octButtonPrev[ch][i]) {
+          taskENTER_CRITICAL(&g_deviceMux);
           controlActivity.octButton[ch][i]++;
+          taskEXIT_CRITICAL(&g_deviceMux);
         }
         octButtonPrev[ch][i] = octPressed[ch][i];
       }
@@ -536,10 +598,12 @@ void control(void *pvParameters) {
         set_channel_note(ch, note[ch] + BASE_NOTE + oct[ch] * 12 + (ch ? 12 : 0));
         if (Mode[ch] == CAVE_MODE) {
           const int cave = oct[ch] + 1;
-          if (!ch) dsp.setParamValue("/Wingie/left/mode_changed", 1);
-          if (ch) dsp.setParamValue("/Wingie/right/mode_changed", 1);
+          const unsigned long duckAt = millis();
+          dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", 1);
+          taskENTER_CRITICAL(&g_deviceMux);
           duck_env_triggered[ch] = true;
-          duck_env_init_timer[ch] = currentMillis;
+          duck_env_init_timer[ch] = duckAt;
+          taskEXIT_CRITICAL(&g_deviceMux);
           apply_cave_bank_to_dsp(ch, cave);
         }
       }
@@ -550,58 +614,40 @@ void control(void *pvParameters) {
     //
     for (int ch = 0; ch < 2; ch++) {
 
-      // 模式切换标志（keys/MIDI）的读-清-用合并为原子事务，Mode 递增与 MIDI/网页写 Mode 串行化
+      // 模式切换标志（keys）的读-清-用合并为原子事务，Mode 递增与 MIDI/网页写 Mode 串行化
       if (consume_mode_change_request(ch)) {
         apply_channel_mode_change(ch);
       }
 
-      if (duck_env_triggered[ch] && currentMillis - duck_env_init_timer[ch] > 20) {
+      const unsigned long duckNow = millis();
+      bool clearDuck = false;
+      taskENTER_CRITICAL(&g_deviceMux);
+      if (duck_env_triggered[ch] &&
+          static_cast<int32_t>(duckNow - duck_env_init_timer[ch]) > 20) {
         duck_env_triggered[ch] = false;
-        if (!ch) dsp.setParamValue("/Wingie/left/mode_changed", 0);
-        if (ch) dsp.setParamValue("/Wingie/right/mode_changed", 0);
+        clearDuck = true;
+      }
+      taskEXIT_CRITICAL(&g_deviceMux);
+      if (clearDuck) {
+        dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", 0);
       }
     }
 
 
     //
-    // Key Read
+    // Key Read：整 16-bit 端口快照读取（B-32）
     //
     if (an[0]) {
-
       an[0] = 0;
       keyChanged = true;
-
-      for (int i = 0; i < 16; i++) {
-        bool tmp = aw0.digitalRead(i);
-
-        //      Serial.print(tmp);
-        //      Serial.print(" ");
-
-        if (i < 8) key[0][7 - i] = tmp;
-        else if (i < 12 && i > 7) key[0][11 - i + 8] = tmp;
-        else key[1][i - 12] = tmp;
-      }
-
-      //Serial.println();
+      applyAw0Snapshot(aw0.inputGPIO());
     }
 
-    if (an[1]) {
-
+    if (an[1] || aw1Bits != aw1PrevBits) {
       an[1] = 0;
+      aw1PrevBits = aw1Bits;
       keyChanged = true;
-
-      for (int i = 0; i < 4; i++) {
-        bool tmp = aw1.digitalRead(i);
-        key[1][3 - i + 4] = tmp;
-      }
-
-      for (int i = 8; i < 12; i++) {
-        bool tmp = aw1.digitalRead(i);
-        key[1][11 - i + 8] = tmp;
-      }
-
-      modeButtonState[0] = aw1.digitalRead(4);
-      modeButtonState[1] = aw1.digitalRead(7);
+      applyAw1Snapshot(aw1Bits);
     }
 
     // 用 state change 来触发动作，不在 ISR 中做动作，使连续的两次 false 只做一次动作，消弭 double trigger。
@@ -618,7 +664,11 @@ void control(void *pvParameters) {
         // mode change
         //
         if (!modeButtonState[ch]) {
-          if (!modeButtonPressed[ch]) controlActivity.modeButton[ch]++;
+          if (!modeButtonPressed[ch]) {
+            taskENTER_CRITICAL(&g_deviceMux);
+            controlActivity.modeButton[ch]++;
+            taskEXIT_CRITICAL(&g_deviceMux);
+          }
           modeButtonPressed[ch] = true;
         } else if (modeButtonState[ch]) {
           if (modeButtonPressed[ch] && !threshChanged[ch] && !stuff_saved) modeChangingFromKeys[ch] = true;
@@ -636,7 +686,9 @@ void control(void *pvParameters) {
 
           if (key[ch][i] != keyPrev[ch][i]) {
             if (!key[ch][i]) {
+              taskENTER_CRITICAL(&g_deviceMux);
               controlActivity.key[ch][i]++;
+              taskEXIT_CRITICAL(&g_deviceMux);
 
               if (modeButtonPressed[0]) {  // Change threshold
                 threshChanged[0] = true;
@@ -693,28 +745,26 @@ void control(void *pvParameters) {
                     if (i > 6) v = i - 3;
                     else v = i;
                     if (!(!key[ch][4] || !key[ch][5])) {
+                      bool nextMute = false;
+                      taskENTER_CRITICAL(&g_deviceMux);
                       cm_ms[ch][cave][v] = !cm_ms[ch][cave][v];
-                      mark_cave_changed(ch, cave);
-                      cm_mute_set(ch, v, cm_ms[ch][cave][v]);
+                      nextMute = cm_ms[ch][cave][v];
+                      cave_config_revision[ch][cave]++;
+                      cave_config_dirty[ch][cave] = true;
+                      taskEXIT_CRITICAL(&g_deviceMux);
+                      cm_mute_set(ch, v, nextMute);
                     }
                   }
                   if (i == 6) {  // in CAVE MODE: hold E or F and press F# for "mute all" and "unmute all"
                     int mute_unmute = -!key[ch][4] + !key[ch][5];
-                    switch (mute_unmute) {
-                      case -1:
-                        for (int v = 0; v < 9; v++) {
-                          cm_ms[ch][cave][v] = true;
-                          cm_mute_set(ch, v, cm_ms[ch][cave][v]);
-                        }
-                        mark_cave_changed(ch, cave);
-                        break;
-                      case 1:
-                        for (int v = 0; v < 9; v++) {
-                          cm_ms[ch][cave][v] = false;
-                          cm_mute_set(ch, v, cm_ms[ch][cave][v]);
-                        }
-                        mark_cave_changed(ch, cave);
-                        break;
+                    if (mute_unmute == -1 || mute_unmute == 1) {
+                      const bool targetMute = (mute_unmute == -1);
+                      taskENTER_CRITICAL(&g_deviceMux);
+                      for (int v = 0; v < 9; v++) cm_ms[ch][cave][v] = targetMute;
+                      cave_config_revision[ch][cave]++;
+                      cave_config_dirty[ch][cave] = true;
+                      taskEXIT_CRITICAL(&g_deviceMux);
+                      for (int v = 0; v < 9; v++) cm_mute_set(ch, v, targetMute);
                     }
                   }
                 }
@@ -802,59 +852,107 @@ void control(void *pvParameters) {
     //
     // save routine
     //
+    currentMillis = millis();
+
     if (modeButtonPressed[0] && modeButtonPressed[1] && !save_routine_flag && !stuff_saved) {
       save_routine_flag = true;
       save_routine_timer = currentMillis;
+      taskENTER_CRITICAL(&g_deviceMux);
       led_flash_timer = currentMillis;
+      taskEXIT_CRITICAL(&g_deviceMux);
       led_flash_color = 0;
     }
 
+    if (!modeButtonPressed[0] || !modeButtonPressed[1]) {
+      if (save_routine_flag) {
+        save_routine_flag = false;
+        for (int ch = 0; ch < 2; ch++) {
+          taskENTER_CRITICAL(&g_deviceMux);
+          ratio_led_phase[ch] = 0;
+          ratio_led_timer[ch] = currentMillis;
+          taskEXIT_CRITICAL(&g_deviceMux);
+          set_mode_led(ch);
+        }
+      }
+    }
+
     if (!modeButtonPressed[0] && !modeButtonPressed[1]) {
-      save_routine_flag = false;
       stuff_saved = false;
     }
 
     if (save_routine_flag) {
-      if (currentMillis - led_flash_timer > LED_FLASH_INTERVAL) {
+      unsigned long flashTimer = 0;
+      taskENTER_CRITICAL(&g_deviceMux);
+      flashTimer = led_flash_timer;
+      taskEXIT_CRITICAL(&g_deviceMux);
+      if (static_cast<int32_t>(currentMillis - flashTimer) > LED_FLASH_INTERVAL) {
+        taskENTER_CRITICAL(&g_deviceMux);
         led_flash_timer = currentMillis;
+        taskEXIT_CRITICAL(&g_deviceMux);
         for (int ch = 0; ch < 2; ch++) {
           for (int i = 0; i < 2; i++) digitalWrite(ledPin[ch][i], !bitRead(led_flash_color, i));
         }
         if (led_flash_color < 3) led_flash_color += 1;
         else led_flash_color = 0;
       }
-      if (currentMillis - save_routine_timer > SAVE_DELAY) {
-        led_blink = 5;
-        led_blink_color = ledColor[POLY_MODE];
-        led_flash_timer = currentMillis;
+      if (static_cast<int32_t>(currentMillis - save_routine_timer) > SAVE_DELAY) {
+        start_save_led_blink(ledColor[POLY_MODE]);
         save_routine_flag = false;
         stuff_saved = true;
         request_preferences_save();
       }
     }
 
+    bool blinkStepDue = false;
+    byte blinkStepCount = 0;
+    byte blinkColor = ledColor[POLY_MODE];
+    bool blinkActive = false;
+    taskENTER_CRITICAL(&g_deviceMux);
     if (led_blink) {
-      if (currentMillis - led_flash_timer > 125) {
+      blinkActive = true;
+      if (static_cast<int32_t>(currentMillis - led_flash_timer) > 125) {
         led_flash_timer = currentMillis;
-        for (int ch = 0; ch < 2; ch++) {
-          for (int i = 0; i < 2; i++) digitalWrite(ledPin[ch][i], !bitRead(led_blink_color, i));
-        }
+        blinkStepDue = true;
+        blinkStepCount = led_blink;
+        blinkColor = led_blink_color;
         led_blink -= 1;
-        if (!led_blink) {
-          for (int ch = 0; ch < 2; ch++) {
-            ratio_led_phase[ch] = 0;
-            ratio_led_timer[ch] = currentMillis;
-            set_mode_led(ch);
-          }
+        blinkActive = (led_blink != 0);
+      }
+    }
+    taskEXIT_CRITICAL(&g_deviceMux);
+
+    if (blinkStepDue) {
+      if (blinkStepCount > 1) {
+        // 按 led_blink & 1 奇偶交替闪烁：成功白↔红（复现原行为），失败红↔黄（全模式清晰可见）（B-10）
+        const byte altColor = (blinkColor == ledColor[BAR_MODE]) ? ledColor[STRING_MODE] : ledColor[BAR_MODE];
+        const byte stepColor = (blinkStepCount & 1) ? blinkColor : altColor;
+        for (int ch = 0; ch < 2; ch++) {
+          for (int i = 0; i < 2; i++) digitalWrite(ledPin[ch][i], !bitRead(stepColor, i));
+        }
+      }
+      if (!blinkActive) {
+        for (int ch = 0; ch < 2; ch++) {
+          taskENTER_CRITICAL(&g_deviceMux);
+          ratio_led_phase[ch] = 0;
+          ratio_led_timer[ch] = currentMillis;
+          taskEXIT_CRITICAL(&g_deviceMux);
+          set_mode_led(ch);
         }
       }
     }
 
-    if (!save_routine_flag && !led_blink) {
+    if (!save_routine_flag && !blinkActive) {
       for (int ch = 0; ch < 2; ch++) {
-        if (Mode[ch] == RATIO_MODE && currentMillis - ratio_led_timer[ch] >= RATIO_LED_INTERVAL) {
+        bool advanceRatioLed = false;
+        taskENTER_CRITICAL(&g_deviceMux);
+        if (Mode[ch] == RATIO_MODE &&
+            static_cast<int32_t>(currentMillis - ratio_led_timer[ch]) >= RATIO_LED_INTERVAL) {
           ratio_led_timer[ch] = currentMillis;
           ratio_led_phase[ch] = (ratio_led_phase[ch] + 1) & 3;
+          advanceRatioLed = true;
+        }
+        taskEXIT_CRITICAL(&g_deviceMux);
+        if (advanceRatioLed) {
           set_mode_led(ch);
         }
       }

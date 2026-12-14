@@ -147,20 +147,22 @@ int note[2], currentNote[2] = {36, 36}, octPrev[2], oct[2], allKeys[2] = {0, 0},
 // Mode 由 control 任务（模式键递增）与 loop 任务（MIDI CC / 网页 set_param）共同读写
 volatile int Mode[2] = {POLY_MODE, POLY_MODE};
 bool modeButtonState[2], modeButtonPressed[2], duck_env_triggered[2] = {false, false};
-// 模式切换标志：keys 侧仅 control 任务，MIDI 侧由 loop 任务挂起、control 任务原子消费
-volatile bool modeChangingFromKeys[2] = {false, false}, modeChangingFromMIDI[2] = {false, false};
+// 模式切换标志：面板模式键由 control 任务挂起并在消费点原子递增 Mode
+volatile bool modeChangingFromKeys[2] = {false, false};
 bool octButtonPrev[2][2] = {{true, true}, {true, true}};
 bool octButtonPrevValid = false, potMoving[3] = {false, false, false}, potReadValid = false;
 
 //
 // for MIDI
 //
-// pot 与 MIDI CC / 网页 set_param 的 last-writer-wins 仲裁：
+// pot 与 MIDI CC / 网页 set_param 的 last-writer-wins 仲裁（由 g_deviceMux 保护）：
 // - control 任务检测到 pot 大幅移动（> slider_movement_detect）时置 true（pot 接管）；
 // - loop 任务（MIDI CC、serial config）写入参数时置 false（外部控制接管）。
-// 两写方都在 core 1，volatile 保证编译器不缓存陈旧值；bool 单字节读写天然原子。
 volatile bool realtime_value_valid[3] = {true, true, true}, polyFlip = false, mpeFlip = false;
-int potValRealtime[3], potValSampled[3], midi_ch_l, midi_ch_r, midi_ch_both, use_alt_tuning, alt_tuning_index;
+int potValRealtime[3], potValSampled[3], potActivityRef[3] = {0, 0, 0};
+int midi_ch_l, midi_ch_r, midi_ch_both, use_alt_tuning, alt_tuning_index;
+bool startupMidiDecayPending[2] = {false, false};
+float startupMidiDecayValue[2] = {0.1f, 0.1f};
 uint32_t midi_rx_count = 0; // 成功解析的 MIDI 消息总数，用于串口 status 观测 TRS 接收是否存活；仅在 core 1 loop() 内读写
 
 struct ControlActivity {
@@ -345,9 +347,17 @@ void set_channel_dsp_mode(byte ch) {
 }
 
 void apply_cave_bank_to_dsp(byte ch, byte bank) {
+  float freqs[wingie_config::kRatioCount];
+  bool mutes[wingie_config::kRatioCount];
+  taskENTER_CRITICAL(&g_deviceMux);
   for (uint8_t index = 0; index < wingie_config::kRatioCount; index++) {
-    cm_freq_set(ch, index, cm_freq[ch][bank][index]);
-    cm_mute_set(ch, index, cm_ms[ch][bank][index]);
+    freqs[index] = cm_freq[ch][bank][index];
+    mutes[index] = cm_ms[ch][bank][index];
+  }
+  taskEXIT_CRITICAL(&g_deviceMux);
+  for (uint8_t index = 0; index < wingie_config::kRatioCount; index++) {
+    cm_freq_set(ch, index, freqs[index]);
+    cm_mute_set(ch, index, mutes[index]);
   }
 }
 
@@ -357,16 +367,30 @@ void unmute_channel_resonators(byte ch) {
   }
 }
 
+void start_save_led_blink(byte color) {
+  const unsigned long now = millis();
+  taskENTER_CRITICAL(&g_deviceMux);
+  led_blink = 5;
+  led_blink_color = color;
+  led_flash_timer = now;
+  taskEXIT_CRITICAL(&g_deviceMux);
+}
+
 void set_mode_led(byte ch) {
-  if (Mode[ch] == RATIO_MODE) {
+  taskENTER_CRITICAL(&g_deviceMux);
+  const int mode = Mode[ch];
+  const uint8_t phase = ratio_led_phase[ch];
+  taskEXIT_CRITICAL(&g_deviceMux);
+  if (mode == RATIO_MODE) {
     // Ratio 模式：白（Poly）黄（String）500ms 交替
-    byte color = ledColor[(ratio_led_phase[ch] & 1) ? STRING_MODE : POLY_MODE];
+    byte color = ledColor[(phase & 1) ? STRING_MODE : POLY_MODE];
     for (int index = 0; index < 2; index++) {
       digitalWrite(ledPin[ch][index], !bitRead(color, index));
     }
     return;
   }
-  for (int index = 0; index < 2; index++) digitalWrite(ledPin[ch][index], !bitRead(ledColor[Mode[ch]], index));
+  if (mode < 0 || mode >= 4) return;
+  for (int index = 0; index < 2; index++) digitalWrite(ledPin[ch][index], !bitRead(ledColor[mode], index));
 }
 
 // mark_cave_changed 已收进 device_state.ino，见 device_state.h（revision 与 dirty 在同一临界区内更新）。
@@ -521,10 +545,12 @@ void apply_channel_mode_change(byte ch) {
   set_channel_dsp_mode(ch);
   dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", 1);
   dirty[kDirtyLeftMode + ch] = true;
+  taskENTER_CRITICAL(&g_deviceMux);
   duck_env_triggered[ch] = true;
   duck_env_init_timer[ch] = changedAt;
   ratio_led_phase[ch] = 0;
   ratio_led_timer[ch] = changedAt;
+  taskEXIT_CRITICAL(&g_deviceMux);
   set_mode_led(ch);
   apply_current_mode_parameters(ch);
 }

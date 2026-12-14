@@ -137,10 +137,7 @@ void service_preferences_save() {
   // noInterrupts() 无法屏蔽 FreeRTOS 任务级抢占，移除无效临界区。
   preferences_save_requested = false;
   if (!save_stuff()) {
-    // 保存失败：从头 5 拍红色闪烁，区别于成功的白色；led_blink_color 单字节原子，
-    // control 任务下一拍即读到新颜色。
-    led_blink = 5;
-    led_blink_color = ledColor[2];
-    led_flash_timer = millis();
+    // 保存失败：从头 5 拍红色闪烁，区别于成功的白色
+    start_save_led_blink(ledColor[BAR_MODE]);
   }
 }

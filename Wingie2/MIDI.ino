@@ -148,8 +148,10 @@ void MIDISetParam(int ch, byte number, byte value) {
   }
 
   if (number == CC_MIX or number == CC_MIX + 32) {
+    taskENTER_CRITICAL(&g_deviceMux);
     potValSampled[MIX] = potValRealtime[MIX];
     realtime_value_valid[MIX] = false;
+    taskEXIT_CRITICAL(&g_deviceMux);
 
     if (number == CC_MIX) midiVal[ch][MIX][MSB] = value;
     else midiVal[ch][MIX][LSB] = value;
@@ -157,15 +159,11 @@ void MIDISetParam(int ch, byte number, byte value) {
     if (number == CC_MIX) {
       int midiVal14Bit = (midiVal[ch][MIX][MSB] << 7) | midiVal[ch][MIX][LSB];
       float v = midiVal14Bit / 16383.;
-      if (!ch) dsp.setParamValue("mix0", v);
-      if (ch) dsp.setParamValue("mix1", v);
+      set_mix_target(ch, v);
     }
   }
 
   if (number == CC_DECAY or number == CC_DECAY + 32) {
-    potValSampled[DECAY] = potValRealtime[DECAY];
-    realtime_value_valid[DECAY] = false;
-
     if (number == CC_DECAY) midiVal[ch][DECAY][MSB] = value;
     else midiVal[ch][DECAY][LSB] = value;
 
@@ -173,14 +171,30 @@ void MIDISetParam(int ch, byte number, byte value) {
       int midiVal14Bit = (midiVal[ch][DECAY][MSB] << 7) | midiVal[ch][DECAY][LSB];
       float v = (midiVal14Bit / 16383.) * 9.9 + 0.1;
       v = fscale(0.1, 10., 0.1, 10., v, -3.25);
-      if (!ch && !startup) set_fader_decay(0, v);
-      if (ch && !startup) set_fader_decay(1, v);
+      bool deferForStartup = false;
+      taskENTER_CRITICAL(&g_deviceMux);
+      potValSampled[DECAY] = potValRealtime[DECAY];
+      realtime_value_valid[DECAY] = false;
+      if (startup) {
+        startupMidiDecayPending[ch] = true;
+        startupMidiDecayValue[ch] = v;
+        deferForStartup = true;
+      } else {
+        startupMidiDecayPending[ch] = false;
+      }
+      taskEXIT_CRITICAL(&g_deviceMux);
+      if (!deferForStartup) {
+        if (!ch) set_fader_decay(0, v);
+        if (ch) set_fader_decay(1, v);
+      }
     }
   }
 
   if (number == CC_VOL or number == CC_VOL + 32) {
+    taskENTER_CRITICAL(&g_deviceMux);
     potValSampled[VOL] = potValRealtime[VOL];
     realtime_value_valid[VOL] = false;
+    taskEXIT_CRITICAL(&g_deviceMux);
 
     if (number == CC_VOL) midiVal[ch][VOL][MSB] = value;
     else midiVal[ch][VOL][LSB] = value;
@@ -188,8 +202,7 @@ void MIDISetParam(int ch, byte number, byte value) {
     if (number == CC_VOL) {
       int midiVal14Bit = (midiVal[ch][VOL][MSB] << 7) | midiVal[ch][VOL][LSB];
       float v = midiVal14Bit / 16383.;
-      if (!ch) dsp.setParamValue("volume0", v);
-      if (ch) dsp.setParamValue("volume1", v);
+      set_volume_target(ch, v);
     }
   }
 

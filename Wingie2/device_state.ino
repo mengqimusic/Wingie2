@@ -69,22 +69,82 @@ bool set_cave_bank_atomic(byte ch, byte bank, const float *freqs, const bool *mu
 bool consume_mode_change_request(byte ch) {
   taskENTER_CRITICAL(&g_deviceMux);
   const bool viaKeys = modeChangingFromKeys[ch];
-  const bool viaMidi = modeChangingFromMIDI[ch];
   modeChangingFromKeys[ch] = false;
-  modeChangingFromMIDI[ch] = false;
   if (viaKeys) {
     if (Mode[ch] < MODE_NUM) Mode[ch] += 1;
     else Mode[ch] = 0;
   }
   taskEXIT_CRITICAL(&g_deviceMux);
-  return viaKeys || viaMidi;
+  return viaKeys;
 }
 
 void set_mode_from_midi(byte ch, int mode) {
+  bool changed = false;
   taskENTER_CRITICAL(&g_deviceMux);
-  if (mode <= RATIO_MODE && Mode[ch] != mode) {
+  if (mode >= POLY_MODE && mode <= RATIO_MODE && Mode[ch] != mode) {
     Mode[ch] = mode;
-    modeChangingFromMIDI[ch] = true;
+    changed = true;
   }
   taskEXIT_CRITICAL(&g_deviceMux);
+  if (changed) apply_channel_mode_change(ch);
+}
+
+void reset_control_activity_and_pot_baselines() {
+  taskENTER_CRITICAL(&g_deviceMux);
+  const_cast<ControlActivity &>(controlActivity) = ControlActivity{};
+  for (int i = 0; i < 3; i++) {
+    potValSampled[i] = potValRealtime[i];
+    potActivityRef[i] = potValRealtime[i];
+    potMoving[i] = false;
+  }
+  taskEXIT_CRITICAL(&g_deviceMux);
+}
+
+static float mixTarget[2] = {1.0f, 1.0f};
+static uint32_t mixWriteSeq[2] = {0, 0};
+static float volumeTarget[2] = {0.25f, 0.25f};
+static uint32_t volumeWriteSeq[2] = {0, 0};
+
+void set_mix_target(byte ch, float value) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
+  mixTarget[ch] = value;
+  mixWriteSeq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+
+  for (;;) {
+    taskENTER_CRITICAL(&g_deviceMux);
+    const uint32_t seq = mixWriteSeq[ch];
+    const float current = mixTarget[ch];
+    taskEXIT_CRITICAL(&g_deviceMux);
+
+    dsp.setParamValue(ch ? "mix1" : "mix0", current);
+
+    taskENTER_CRITICAL(&g_deviceMux);
+    const bool done = (mixWriteSeq[ch] == seq);
+    taskEXIT_CRITICAL(&g_deviceMux);
+    if (done) break;
+  }
+}
+
+void set_volume_target(byte ch, float value) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
+  volumeTarget[ch] = value;
+  volumeWriteSeq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+
+  for (;;) {
+    taskENTER_CRITICAL(&g_deviceMux);
+    const uint32_t seq = volumeWriteSeq[ch];
+    const float current = volumeTarget[ch];
+    taskEXIT_CRITICAL(&g_deviceMux);
+
+    dsp.setParamValue(ch ? "volume1" : "volume0", current);
+
+    taskENTER_CRITICAL(&g_deviceMux);
+    const bool done = (volumeWriteSeq[ch] == seq);
+    taskEXIT_CRITICAL(&g_deviceMux);
+    if (done) break;
+  }
 }

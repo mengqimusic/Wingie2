@@ -197,31 +197,32 @@ bool applyScalarParameter(const wingie_serial::Request &request, float &canonica
     }
 
     int performanceIndex = -1;
-    const char *parameterName = nullptr;
     float minimum = 0.0f;
     float maximum = 1.0f;
     if (strcmp(request.name, "mix") == 0) {
       performanceIndex = MIX;
-      parameterName = ch ? "mix1" : "mix0";
     } else if (strcmp(request.name, "decay") == 0) {
       performanceIndex = DECAY;
-      parameterName = ch ? "/Wingie/right/decay" : "/Wingie/left/decay";
       minimum = 0.1f;
       maximum = 10.0f;
     } else if (strcmp(request.name, "volume") == 0) {
       performanceIndex = VOL;
-      parameterName = ch ? "volume1" : "volume0";
     }
     if (performanceIndex >= 0) {
       if (!isfinite(request.value)) return false;
       canonical = clampParameter(request.value, minimum, maximum);
+      taskENTER_CRITICAL(&g_deviceMux);
       potValSampled[performanceIndex] = potValRealtime[performanceIndex];
       realtime_value_valid[performanceIndex] = false;
+      if (performanceIndex == DECAY) startupMidiDecayPending[ch] = false;
+      taskEXIT_CRITICAL(&g_deviceMux);
       if (performanceIndex == DECAY) {
         // 走压力基线路径：直写 DSP 会丢 fader_decay 基线，下一次 0xD0 boost 会用旧基线覆盖。
         set_fader_decay(ch, canonical);
+      } else if (performanceIndex == MIX) {
+        set_mix_target(ch, canonical);
       } else {
-        dsp.setParamValue(parameterName, canonical);
+        set_volume_target(ch, canonical);
       }
       return true;
     }
@@ -411,10 +412,11 @@ void sendStatus(uint32_t id) {
 }
 
 void sendControlCounts(uint32_t id, bool reset) {
-  if (reset) const_cast<ControlActivity &>(controlActivity) = ControlActivity{};
+  if (reset) reset_control_activity_and_pot_baselines();
 
   wingie_serial::ControlCountsSnapshot snapshot;
   snapshot.midiRx = midi_rx_count;
+  taskENTER_CRITICAL(&g_deviceMux);
   snapshot.note[0] = currentNote[0];
   snapshot.note[1] = currentNote[1];
   for (uint8_t keyIndex = 0; keyIndex < 12; keyIndex++) {
@@ -431,6 +433,7 @@ void sendControlCounts(uint32_t id, bool reset) {
   snapshot.pot[0] = controlActivity.pot[0];
   snapshot.pot[1] = controlActivity.pot[1];
   snapshot.pot[2] = controlActivity.pot[2];
+  taskEXIT_CRITICAL(&g_deviceMux);
 
   wingie_serial::JsonResponse response;
   wingie_serial::encodeControlCounts(response, id, snapshot);
@@ -548,9 +551,7 @@ void processSerialConfigFrame() {
       wingie_serial::JsonResponse response;
       wingie_serial::encodeSaveOk(response, request.id);
       sendJson(response);
-      led_blink = 5;
-      led_blink_color = ledColor[POLY_MODE];
-      led_flash_timer = millis();
+      start_save_led_blink(ledColor[POLY_MODE]);
       return;
     }
     case wingie_serial::kOperationReset: {
@@ -656,20 +657,26 @@ bool save_ratio_and_cave_preferences(Preferences &store) {
 
   for (byte ch = 0; ch < 2; ch++) {
     for (byte bank = 0; bank < wingie_config::kCaveBankCount; bank++) {
-      const bool shouldSave = cave_config_dirty[ch][bank] || cave_storage_migration_pending[ch][bank];
-      if (!shouldSave) continue;
-      const bool wasDirty = cave_config_dirty[ch][bank];
-      const bool wasMigrationPending = cave_storage_migration_pending[ch][bank];
-      cave_config_dirty[ch][bank] = false;
-      cave_storage_migration_pending[ch][bank] = false;
-
       wingie_config::CaveBankState snapshot;
       memset(&snapshot, 0, sizeof(snapshot));
-      for (byte voice = 0; voice < wingie_config::kRatioCount; voice++) {
-        snapshot.frequencies[voice] = cm_freq[ch][bank][voice];
-        snapshot.mute[voice] = cm_ms[ch][bank][voice];
+      bool wasDirty = false;
+      bool wasMigrationPending = false;
+
+      taskENTER_CRITICAL(&g_deviceMux);
+      wasDirty = cave_config_dirty[ch][bank];
+      wasMigrationPending = cave_storage_migration_pending[ch][bank];
+      if (wasDirty || wasMigrationPending) {
+        cave_config_dirty[ch][bank] = false;
+        cave_storage_migration_pending[ch][bank] = false;
+        for (byte voice = 0; voice < wingie_config::kRatioCount; voice++) {
+          snapshot.frequencies[voice] = cm_freq[ch][bank][voice];
+          snapshot.mute[voice] = cm_ms[ch][bank][voice];
+        }
+        snapshot.revision = cave_config_revision[ch][bank];
       }
-      snapshot.revision = cave_config_revision[ch][bank];
+      taskEXIT_CRITICAL(&g_deviceMux);
+
+      if (!wasDirty && !wasMigrationPending) continue;
 
       bool bankSaved = true;
       for (byte voice = 0; voice < wingie_config::kRatioCount; voice++) {
@@ -682,10 +689,16 @@ bool save_ratio_and_cave_preferences(Preferences &store) {
       }
       if (bankSaved && !saveCaveBankV2(store, ch, bank, false, snapshot)) bankSaved = false;
 
-      bool unchanged = cave_config_revision[ch][bank] == snapshot.revision;
+      float currentFreqs[wingie_config::kRatioCount];
+      bool currentMutes[wingie_config::kRatioCount];
+      uint32_t currentRevision = 0;
+      bool currentDirty = false;
+      snapshot_cave_bank(ch, bank, currentFreqs, currentMutes, &currentRevision, &currentDirty);
+
+      bool unchanged = (currentRevision == snapshot.revision);
       for (byte voice = 0; voice < wingie_config::kRatioCount; voice++) {
-        if (fabsf(cm_freq[ch][bank][voice] - snapshot.frequencies[voice]) > 0.0001f ||
-            cm_ms[ch][bank][voice] != snapshot.mute[voice]) {
+        if (fabsf(currentFreqs[voice] - snapshot.frequencies[voice]) > 0.0001f ||
+            currentMutes[voice] != snapshot.mute[voice]) {
           unchanged = false;
         }
       }
@@ -695,8 +708,10 @@ bool save_ratio_and_cave_preferences(Preferences &store) {
           cm_ms_prev[ch][bank][voice] = snapshot.mute[voice];
         }
       } else {
+        taskENTER_CRITICAL(&g_deviceMux);
         if (wasDirty || !unchanged) cave_config_dirty[ch][bank] = true;
         if (wasMigrationPending) cave_storage_migration_pending[ch][bank] = true;
+        taskEXIT_CRITICAL(&g_deviceMux);
         saved = false;
       }
     }

@@ -11,20 +11,46 @@ float mpe_manager_bend() {
 // 单音 6 秒），全行程线性（0xD0 第一段 + CC74 第二段，见 decay_expression.h）。
 static float fader_decay[2] = {wingie_decay::kFaderMin, wingie_decay::kFaderMin};
 static float decay_boost_seconds[2][wingie_mpe::kVoiceCount];
+static uint32_t decay_write_seq[2] = {0, 0};
+
+static void flush_effective_decay(byte ch) {
+  if (ch > 1) return;
+  for (;;) {
+    uint32_t seq = 0;
+    float fader = 0.0f;
+    float boosts[wingie_mpe::kVoiceCount];
+    taskENTER_CRITICAL(&g_deviceMux);
+    seq = decay_write_seq[ch];
+    fader = fader_decay[ch];
+    memcpy(boosts, decay_boost_seconds[ch], sizeof(boosts));
+    taskEXIT_CRITICAL(&g_deviceMux);
+
+    const float effective = wingie_decay::effective_t60(
+        fader, wingie_decay::side_boost(boosts, wingie_mpe::kVoiceCount));
+    dsp.setParamValue(ch ? "/Wingie/right/decay" : "/Wingie/left/decay", effective);
+
+    taskENTER_CRITICAL(&g_deviceMux);
+    const bool done = (decay_write_seq[ch] == seq);
+    taskEXIT_CRITICAL(&g_deviceMux);
+    if (done) break;
+  }
+}
 
 float mpe_pressure_decay_delta(byte channel, float depth) {
-  return wingie_decay::pressure_boost(mpe_state.pressure(channel), mpe_state.timbre(channel), depth);
+  taskENTER_CRITICAL(&g_deviceMux);
+  const byte p = mpe_state.pressure(channel);
+  const byte t = mpe_state.timbre(channel);
+  taskEXIT_CRITICAL(&g_deviceMux);
+  return wingie_decay::pressure_boost(p, t, depth);
 }
 
 void set_fader_decay(byte ch, float seconds) {
+  if (ch > 1) return;
   taskENTER_CRITICAL(&g_deviceMux);
   fader_decay[ch] = seconds;
-  float boosts[wingie_mpe::kVoiceCount];
-  memcpy(boosts, decay_boost_seconds[ch], sizeof(boosts));
+  decay_write_seq[ch]++;
   taskEXIT_CRITICAL(&g_deviceMux);
-  const float effective = wingie_decay::effective_t60(seconds,
-      wingie_decay::side_boost(boosts, wingie_mpe::kVoiceCount));
-  dsp.setParamValue(ch ? "/Wingie/right/decay" : "/Wingie/left/decay", effective);
+  flush_effective_decay(ch);
 }
 
 void set_decay_boost(byte ch, byte voice, float seconds) {
@@ -32,18 +58,17 @@ void set_decay_boost(byte ch, byte voice, float seconds) {
   const float clamped = wingie_decay::clamp(seconds, 0.0f, wingie_decay::kPressureDepthPerVoiceSeconds);
   taskENTER_CRITICAL(&g_deviceMux);
   decay_boost_seconds[ch][voice] = clamped;
-  const float fader = fader_decay[ch];
-  float boosts[wingie_mpe::kVoiceCount];
-  memcpy(boosts, decay_boost_seconds[ch], sizeof(boosts));
+  decay_write_seq[ch]++;
   taskEXIT_CRITICAL(&g_deviceMux);
-  const float effective = wingie_decay::effective_t60(fader,
-      wingie_decay::side_boost(boosts, wingie_mpe::kVoiceCount));
-  dsp.setParamValue(ch ? "/Wingie/right/decay" : "/Wingie/left/decay", effective);
+  flush_effective_decay(ch);
 }
 
 float voice_decay_boost(byte ch, byte voice) {
   if (ch > 1 || voice >= wingie_mpe::kVoiceCount) return 0.0f;
-  return decay_boost_seconds[ch][voice];
+  taskENTER_CRITICAL(&g_deviceMux);
+  const float value = decay_boost_seconds[ch][voice];
+  taskEXIT_CRITICAL(&g_deviceMux);
+  return value;
 }
 
 void set_side_decay_boost(byte ch, float seconds) {
@@ -53,41 +78,60 @@ void set_side_decay_boost(byte ch, float seconds) {
   taskENTER_CRITICAL(&g_deviceMux);
   decay_boost_seconds[ch][0] = clamped;
   for (byte voice = 1; voice < wingie_mpe::kVoiceCount; voice++) decay_boost_seconds[ch][voice] = 0.0f;
-  const float fader = fader_decay[ch];
-  float boosts[wingie_mpe::kVoiceCount];
-  memcpy(boosts, decay_boost_seconds[ch], sizeof(boosts));
+  decay_write_seq[ch]++;
   taskEXIT_CRITICAL(&g_deviceMux);
-  const float effective = wingie_decay::effective_t60(fader,
-      wingie_decay::side_boost(boosts, wingie_mpe::kVoiceCount));
-  dsp.setParamValue(ch ? "/Wingie/right/decay" : "/Wingie/left/decay", effective);
+  flush_effective_decay(ch);
 }
 
 void reset_voice_expressions(byte ch) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
   for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
-    set_decay_boost(ch, voice, 0.0f);
+    decay_boost_seconds[ch][voice] = 0.0f;
   }
+  decay_write_seq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  flush_effective_decay(ch);
 }
 
 // 声部表情源通道：MPE voice 用 owner channel；conventional 用该侧路由通道。
 byte voice_expression_channel(byte ch, byte voice) {
-  const wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
-  return state.channel != 0 ? state.channel : conventionalPitchChannel[ch];
+  taskENTER_CRITICAL(&g_deviceMux);
+  const byte owner = mpe_state.voices[ch][voice].channel;
+  const byte fallback = conventionalPitchChannel[ch];
+  taskEXIT_CRITICAL(&g_deviceMux);
+  return owner != 0 ? owner : fallback;
 }
 
 // 单音（String/Bar）表情源通道：MPE mono owner 优先，否则该侧路由通道。
 byte mono_expression_source(byte ch) {
-  return mpeMonoState[ch].active ? mpeMonoState[ch].channel : conventionalPitchChannel[ch];
+  taskENTER_CRITICAL(&g_deviceMux);
+  const bool active = mpeMonoState[ch].active;
+  const byte owner = mpeMonoState[ch].channel;
+  const byte fallback = conventionalPitchChannel[ch];
+  taskEXIT_CRITICAL(&g_deviceMux);
+  return active ? owner : fallback;
 }
 
 float mono_total_bend(byte ch) {
-  return wingie_mpe::totalPitchBend(mpeMonoState[ch].channel != 0, conventionalPitchBend[ch],
-                                    mpe_manager_bend(), mpeMonoState[ch].memberBendSemitones);
+  taskENTER_CRITICAL(&g_deviceMux);
+  const bool owned = mpeMonoState[ch].channel != 0;
+  const float conv = conventionalPitchBend[ch];
+  const float mgr = mpe_manager_bend();
+  const float member = mpeMonoState[ch].memberBendSemitones;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  return wingie_mpe::totalPitchBend(owned, conv, mgr, member);
 }
 
 float poly_total_bend(byte ch, byte voice) {
+  taskENTER_CRITICAL(&g_deviceMux);
   const wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
-  return wingie_mpe::totalPitchBend(state.channel != 0, conventionalPitchBend[ch],
-                                    mpe_manager_bend(), state.memberBendSemitones);
+  const bool owned = state.channel != 0;
+  const float conv = conventionalPitchBend[ch];
+  const float mgr = mpe_manager_bend();
+  const float member = state.memberBendSemitones;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  return wingie_mpe::totalPitchBend(owned, conv, mgr, member);
 }
 
 void set_poly_voice_dsp(byte ch, byte voice, byte noteValue, float bendSemitones) {
@@ -100,8 +144,10 @@ void set_poly_voice_dsp(byte ch, byte voice, byte noteValue, float bendSemitones
 }
 
 void apply_poly_voice_pitch(byte ch, byte voice) {
-  const wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
-  set_poly_voice_dsp(ch, voice, state.note, poly_total_bend(ch, voice));
+  taskENTER_CRITICAL(&g_deviceMux);
+  const byte noteValue = mpe_state.voices[ch][voice].note;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  set_poly_voice_dsp(ch, voice, noteValue, poly_total_bend(ch, voice));
 }
 
 void apply_all_poly_voice_pitch(byte ch) {
@@ -109,23 +155,29 @@ void apply_all_poly_voice_pitch(byte ch) {
 }
 
 void set_poly_voice_note(byte ch, byte voice, byte noteValue) {
+  taskENTER_CRITICAL(&g_deviceMux);
   wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
   state.active = false;
   state.channel = 0;
   state.note = noteValue;
   state.memberBendSemitones = 0.0f;
+  taskEXIT_CRITICAL(&g_deviceMux);
   apply_poly_voice_pitch(ch, voice);
 }
 
 void cycle_poly_voice_note(byte ch, byte noteValue) {
+  taskENTER_CRITICAL(&g_deviceMux);
   const byte voice = currentPoly[ch];
   currentPoly[ch] = (currentPoly[ch] + 1) % wingie_mpe::kVoiceCount;
+  taskEXIT_CRITICAL(&g_deviceMux);
   set_poly_voice_note(ch, voice, noteValue);
 }
 
 // RATIO 复音：声部 v 拥有共鸣器 {3v, 3v+1, 3v+2}，走 cave 通路直写 cave_freq。
 void apply_ratio_voice_pitch(byte ch, byte voice) {
-  const wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
+  taskENTER_CRITICAL(&g_deviceMux);
+  const wingie_mpe::VoiceState state = mpe_state.voices[ch][voice];
+  taskEXIT_CRITICAL(&g_deviceMux);
   const float fundamental = configured_note_frequency(state.note) * wingie_mpe::pitchRatio(poly_total_bend(ch, voice));
   for (byte k = 0; k < 3; k++) {
     const byte index = 3 * voice + k;
@@ -145,18 +197,22 @@ void unmute_ratio_voice(byte ch, byte voice) {
 }
 
 void set_ratio_voice_note(byte ch, byte voice, byte noteValue) {
+  taskENTER_CRITICAL(&g_deviceMux);
   wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
   state.active = false;
   state.channel = 0;
   state.note = noteValue;
   state.memberBendSemitones = 0.0f;
+  taskEXIT_CRITICAL(&g_deviceMux);
   unmute_ratio_voice(ch, voice);
   apply_ratio_voice_pitch(ch, voice);
 }
 
 void cycle_ratio_voice_note(byte ch, byte noteValue) {
+  taskENTER_CRITICAL(&g_deviceMux);
   const byte voice = currentPoly[ch];
   currentPoly[ch] = (currentPoly[ch] + 1) % wingie_mpe::kVoiceCount;
+  taskEXIT_CRITICAL(&g_deviceMux);
   set_ratio_voice_note(ch, voice, noteValue);
 }
 
@@ -190,8 +246,13 @@ void clear_mpe_mono_assignment(byte ch) {
 }
 
 void reset_mpe_assignments(byte ch) {
+  taskENTER_CRITICAL(&g_deviceMux);
   mpe_state.clearVoiceOwnership(ch);
-  clear_mpe_mono_assignment(ch);
+  mpeMonoState[ch].active = false;
+  mpeMonoState[ch].channel = 0;
+  mpeMonoState[ch].memberBendSemitones = 0.0f;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  currentPitchBend[ch] = mono_total_bend(ch);
 }
 
 void refresh_mono_pitch(byte ch) {
@@ -265,17 +326,22 @@ bool handle_mpe_note_on(byte channel, byte pitch) {
   const int8_t side = mpe_note_side();
   if (side < 0) return true;
   const byte ch = static_cast<byte>(side);
-  if (Mode[ch] == POLY_MODE || Mode[ch] == RATIO_MODE) {
+  const int mode = Mode[ch];
+  if (mode == POLY_MODE || mode == RATIO_MODE) {
+    taskENTER_CRITICAL(&g_deviceMux);
     const int voice = mpe_state.allocateVoice(ch, channel, pitch);
+    taskEXIT_CRITICAL(&g_deviceMux);
     if (voice >= 0) {
-      if (Mode[ch] == RATIO_MODE) unmute_ratio_voice(ch, voice);
+      if (mode == RATIO_MODE) unmute_ratio_voice(ch, voice);
       apply_voice_pitch(ch, voice);
     }
-  } else if (Mode[ch] == STRING_MODE || Mode[ch] == BAR_MODE) {
+  } else if (mode == STRING_MODE || mode == BAR_MODE) {
+    taskENTER_CRITICAL(&g_deviceMux);
     mpeMonoState[ch].active = true;
     mpeMonoState[ch].channel = channel;
     mpeMonoState[ch].note = pitch;
     mpeMonoState[ch].memberBendSemitones = mpe_state.memberPitchBendSemitones(channel);
+    taskEXIT_CRITICAL(&g_deviceMux);
     set_channel_pitch(ch, pitch, mono_total_bend(ch));
   }
   return true;
@@ -285,31 +351,48 @@ bool handle_mpe_note_off(byte channel, byte pitch) {
   if (mpe_state.zoneForChannel(channel) != wingie_mpe::kLowerZone) return false;
   // ownership 记录 (channel,note)->(side,voice)，Note Off 需在两侧查找归属。
   for (byte ch = 0; ch < 2; ch++) {
-    if (Mode[ch] == POLY_MODE || Mode[ch] == RATIO_MODE) {
-      if (mpe_state.releaseVoice(ch, channel, pitch) >= 0) return true;
-    } else if (mpeMonoState[ch].active && mpeMonoState[ch].channel == channel && mpeMonoState[ch].note == pitch) {
-      mpeMonoState[ch].active = false;
-      return true;
+    const int mode = Mode[ch];
+    if (mode == POLY_MODE || mode == RATIO_MODE) {
+      taskENTER_CRITICAL(&g_deviceMux);
+      const int released = mpe_state.releaseVoice(ch, channel, pitch);
+      taskEXIT_CRITICAL(&g_deviceMux);
+      if (released >= 0) return true;
+    } else {
+      bool releasedMono = false;
+      taskENTER_CRITICAL(&g_deviceMux);
+      if (mpeMonoState[ch].active && mpeMonoState[ch].channel == channel && mpeMonoState[ch].note == pitch) {
+        mpeMonoState[ch].active = false;
+        releasedMono = true;
+      }
+      taskEXIT_CRITICAL(&g_deviceMux);
+      if (releasedMono) return true;
     }
   }
   return true;
 }
 
 void set_conventional_side_pitch(byte ch, byte channel) {
+  taskENTER_CRITICAL(&g_deviceMux);
   conventionalPitchChannel[ch] = channel;
   conventionalPitchBend[ch] = mpe_state.channelPitchBendSemitones(channel);
+  taskEXIT_CRITICAL(&g_deviceMux);
   refresh_side_pitch(ch);
 }
 
 void set_conventional_channel_note(byte ch, byte channel, byte pitch) {
+  taskENTER_CRITICAL(&g_deviceMux);
   conventionalPitchChannel[ch] = channel;
   conventionalPitchBend[ch] = mpe_state.channelPitchBendSemitones(channel);
-  clear_mpe_mono_assignment(ch);
+  mpeMonoState[ch].active = false;
+  mpeMonoState[ch].channel = 0;
+  mpeMonoState[ch].memberBendSemitones = 0.0f;
+  taskEXIT_CRITICAL(&g_deviceMux);
   set_channel_pitch(ch, pitch, mono_total_bend(ch));
 }
 
 void refresh_mpe_zone_pitch() {
   for (byte ch = 0; ch < 2; ch++) {
+    taskENTER_CRITICAL(&g_deviceMux);
     for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
       wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
       if (state.active && !mpe_state.channelIsManager(state.channel)) {
@@ -319,12 +402,14 @@ void refresh_mpe_zone_pitch() {
     if (mpeMonoState[ch].active && !mpe_state.channelIsManager(mpeMonoState[ch].channel)) {
       mpeMonoState[ch].memberBendSemitones = mpe_state.memberPitchBendSemitones(mpeMonoState[ch].channel);
     }
+    taskEXIT_CRITICAL(&g_deviceMux);
     refresh_side_pitch(ch);
   }
 }
 
 void refresh_mpe_member_pitch(byte channel) {
   for (byte ch = 0; ch < 2; ch++) {
+    taskENTER_CRITICAL(&g_deviceMux);
     for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
       wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
       if (state.active && state.channel == channel) {
@@ -334,6 +419,7 @@ void refresh_mpe_member_pitch(byte channel) {
     if (mpeMonoState[ch].active && mpeMonoState[ch].channel == channel) {
       mpeMonoState[ch].memberBendSemitones = mpe_state.memberPitchBendSemitones(channel);
     }
+    taskEXIT_CRITICAL(&g_deviceMux);
     refresh_side_pitch(ch);
   }
 }
@@ -343,13 +429,19 @@ void refresh_mpe_member_pitch(byte channel) {
 // 归零后自然回到基础 decay；voice 被重新分配后归属随 channel 更新自动切换。
 void refresh_mpe_member_expression(byte channel) {
   for (byte ch = 0; ch < 2; ch++) {
-    if (Mode[ch] == POLY_MODE || Mode[ch] == RATIO_MODE) {
+    const int mode = Mode[ch];
+    if (mode == POLY_MODE || mode == RATIO_MODE) {
       for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
-        const wingie_mpe::VoiceState &state = mpe_state.voices[ch][voice];
+        taskENTER_CRITICAL(&g_deviceMux);
+        const wingie_mpe::VoiceState state = mpe_state.voices[ch][voice];
+        taskEXIT_CRITICAL(&g_deviceMux);
         if (state.channel == channel) apply_voice_pitch(ch, voice);
       }
-    } else if (mpeMonoState[ch].channel == channel) {
-      refresh_mono_pitch(ch);
+    } else {
+      taskENTER_CRITICAL(&g_deviceMux);
+      const byte monoChannel = mpeMonoState[ch].channel;
+      taskEXIT_CRITICAL(&g_deviceMux);
+      if (monoChannel == channel) refresh_mono_pitch(ch);
     }
   }
 }

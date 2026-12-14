@@ -68,12 +68,19 @@ bool set_cave_bank_atomic(byte ch, byte bank, const float *freqs, const bool *mu
                           bool has_expected, uint32_t expected_revision,
                           uint32_t *revision_out);
 
-// 模式切换标志事务：原子读-清 modeChangingFromKeys / modeChangingFromMIDI；
+// 模式切换标志事务：原子读-清 modeChangingFromKeys；
 // keys 触发时在本事务内递增 Mode（与 MIDI/网页对 Mode 的写串行化，避免丢更新）。
 // 返回是否有待应用的模式切换。应用动作（apply_channel_mode_change）由调用方执行。
 bool consume_mode_change_request(byte ch);
 
-// MIDI CC_MODE：原子写 Mode 并挂起 modeChangingFromMIDI 标志。
+// MIDI CC_MODE：原子写 Mode 并同步应用模式切换，消除与紧随 Note On 间的竞态窗口。
 void set_mode_from_midi(byte ch, int mode);
+
+// 产测计数清零并同步重置电位器基线（B-22）。
+void reset_control_activity_and_pot_baselines();
+
+// 版本号校验的跨任务 DSP 参数写入（B-13）：锁外写 DSP、遇并发更新自动重刷最新目标值。
+void set_mix_target(byte ch, float value);
+void set_volume_target(byte ch, float value);
 
 #endif  // WINGIE2_DEVICE_STATE_H
