@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -510,33 +511,55 @@ def write_checksums(package_dir):
 def publish_latest_dir(package_dir, latest_dir):
     """把发布包同步填充到产测页的 latest/ 目录（manifest、四段镜像、vendor 依赖）。
 
-    固定路径目录随版本覆盖；每个文件复制后与 manifest 声明的 SHA-256 复核，
-    失败即中止并提示重新同步，避免产测页刷到半更新的固件包。
+    先在临时文件完成全部复制与 SHA-256 校验，替换新镜像与 manifest.json 后再清理
+    过期 .bin；中途任何失败都不会破坏原有的 latest/ 目录。
     """
     manifest_path = package_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     latest_dir.mkdir(parents=True, exist_ok=True)
-    (latest_dir / "vendor").mkdir(parents=True, exist_ok=True)
+    vendor_dir = latest_dir / "vendor"
+    vendor_dir.mkdir(parents=True, exist_ok=True)
+
+    staged = []
+    try:
+        copied = []
+        for part in manifest["parts"]:
+            source = package_dir / part["path"]
+            if not source.is_file():
+                raise ReleaseError(f"latest 同步缺少镜像：{part['path']}")
+            target = latest_dir / part["path"]
+            stage = latest_dir / f".{part['path']}.tmp.{os.getpid()}"
+            shutil.copyfile(source, stage)
+            staged.append((stage, target))
+            actual = sha256_file(stage)
+            if actual != part["sha256"]:
+                raise ReleaseError(f"latest 同步后 {part['path']} SHA-256 与 manifest 不符")
+            copied.append(f"{part['name']} -> {target.name}")
+        for vendor_name in ("esptool-js.bundle.js", "md5.min.js"):
+            source = package_dir / "vendor" / vendor_name
+            if not source.is_file():
+                raise ReleaseError(f"latest 同步缺少依赖：vendor/{vendor_name}")
+            target = vendor_dir / vendor_name
+            stage = vendor_dir / f".{vendor_name}.tmp.{os.getpid()}"
+            shutil.copyfile(source, stage)
+            staged.append((stage, target))
+            copied.append(f"vendor/{vendor_name}")
+        manifest_stage = latest_dir / f".manifest.json.tmp.{os.getpid()}"
+        shutil.copyfile(manifest_path, manifest_stage)
+        staged.append((manifest_stage, latest_dir / "manifest.json"))
+
+        for stage, target in staged:
+            os.replace(stage, target)
+    except Exception:
+        for stage, _target in staged:
+            if stage.exists():
+                stage.unlink()
+        raise
 
     current_images = {part["path"] for part in manifest["parts"]}
     for stale in latest_dir.glob("*.bin"):
         if stale.name not in current_images:
             stale.unlink()
-
-    copied = []
-    for part in manifest["parts"]:
-        source = package_dir / part["path"]
-        target = latest_dir / part["path"]
-        shutil.copyfile(source, target)
-        actual = sha256_file(target)
-        if actual != part["sha256"]:
-            raise ReleaseError(f"latest 同步后 {part['path']} SHA-256 与 manifest 不符")
-        copied.append(f"{part['name']} -> {target.name}")
-    for vendor_name in ("esptool-js.bundle.js", "md5.min.js"):
-        source = package_dir / "vendor" / vendor_name
-        shutil.copyfile(source, latest_dir / "vendor" / vendor_name)
-        copied.append(f"vendor/{vendor_name}")
-    shutil.copyfile(manifest_path, latest_dir / "manifest.json")
 
     print("latest/ 已同步：")
     for item in copied:

@@ -16,8 +16,6 @@
 const fs = require("fs");
 const path = require("path");
 
-const MarkdownIt = require("markdown-it");
-
 // GitHub 风格 slug：保留中文，小写，空格转 -，去标点（保留 - 和字母数字及非 ASCII）。
 // 匹配 MANUAL.md 目录里手写的锚点（如 #1-电源、#8-midi-通道与控制信息）。
 function githubSlug(text) {
@@ -28,57 +26,85 @@ function githubSlug(text) {
     .replace(/^-|-$/g, "");                          // 去首尾 -
 }
 
+function extractManualVersion(markdown) {
+  const firstLine = String(markdown || "").split(/\r?\n/, 1)[0] || "";
+  const match = firstLine.match(/\b(v\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)\b/);
+  return match ? match[1] : null;
+}
+
 const REPO = path.resolve(__dirname, "..");
 const OUT = "/tmp/wingie2-manual";
 
-// ---- markdown-it 实例 ----
-const md = new MarkdownIt({
-  html: true,        // 允许内联 HTML（手册里有 <br>）
-  linkify: true,     // 自动识别 URL
-  typographer: false // 不做引号转换，避免改中文标点
-});
+function createMarkdownRenderer() {
+  const MarkdownIt = require("markdown-it");
+  const md = new MarkdownIt({
+    html: true,        // 允许内联 HTML（手册里有 <br>）
+    linkify: true,     // 自动识别 URL
+    typographer: false // 不做引号转换，避免改中文标点
+  });
 
-// heading_open 后紧跟 inline token，其 content 是标题文本，据此生成 GitHub 风格 id。
-md.core.ruler.push("github_heading_id", function (state) {
-  for (let i = 0; i < state.tokens.length - 1; i++) {
-    if (state.tokens[i].type === "heading_open") {
-      // 收集后续 inline token 的文本内容
-      let text = "";
-      for (let j = i + 1; j < state.tokens.length; j++) {
-        if (state.tokens[j].type === "heading_close") break;
-        if (state.tokens[j].type === "inline") {
-          for (const c of state.tokens[j].children) {
-            if (c.content) text += c.content;
+  // heading_open 后紧跟 inline token，其 content 是标题文本，据此生成 GitHub 风格 id。
+  md.core.ruler.push("github_heading_id", function (state) {
+    for (let i = 0; i < state.tokens.length - 1; i++) {
+      if (state.tokens[i].type === "heading_open") {
+        // 收集后续 inline token 的文本内容
+        let text = "";
+        for (let j = i + 1; j < state.tokens.length; j++) {
+          if (state.tokens[j].type === "heading_close") break;
+          if (state.tokens[j].type === "inline") {
+            for (const c of state.tokens[j].children) {
+              if (c.content) text += c.content;
+            }
           }
         }
+        const slug = githubSlug(text);
+        if (slug) state.tokens[i].attrSet("id", slug);
       }
-      const slug = githubSlug(text);
-      if (slug) state.tokens[i].attrSet("id", slug);
     }
-  }
-});
+  });
 
-// 相对链接改写：.md → .html（同目录）
-const defaultLinkOpen =
-  md.renderer.rules.link_open ||
-  function (tokens, idx, options, env, self) {
-    return self.renderToken(tokens, idx, options);
+  // 相对链接改写：.md → .html（同目录）
+  const defaultLinkOpen =
+    md.renderer.rules.link_open ||
+    function (tokens, idx, options, env, self) {
+      return self.renderToken(tokens, idx, options);
+    };
+  md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
+    const hrefIndex = tokens[idx].attrIndex("href");
+    if (hrefIndex >= 0) {
+      const v = tokens[idx].attrs[hrefIndex][1];
+      if (/\.md$/i.test(v) && !/^https?:/i.test(v)) {
+        tokens[idx].attrs[hrefIndex][1] = v.replace(/\.md$/i, ".html");
+      }
+      // 外部链接加 target=_blank
+      if (/^https?:/i.test(v)) {
+        tokens[idx].attrSet("target", "_blank");
+        tokens[idx].attrSet("rel", "noopener");
+      }
+    }
+    return defaultLinkOpen(tokens, idx, options, env, self);
   };
-md.renderer.rules.link_open = function (tokens, idx, options, env, self) {
-  const hrefIndex = tokens[idx].attrIndex("href");
-  if (hrefIndex >= 0) {
-    const v = tokens[idx].attrs[hrefIndex][1];
-    if (/\.md$/i.test(v) && !/^https?:/i.test(v)) {
-      tokens[idx].attrs[hrefIndex][1] = v.replace(/\.md$/i, ".html");
-    }
-    // 外部链接加 target=_blank
-    if (/^https?:/i.test(v)) {
-      tokens[idx].attrSet("target", "_blank");
-      tokens[idx].attrSet("rel", "noopener");
-    }
-  }
-  return defaultLinkOpen(tokens, idx, options, env, self);
-};
+
+  // 表格包一层 div.table-wrap（Web 1.0 风格外框 + 横向滚动）
+  const defaultTableOpen =
+    md.renderer.rules.table_open ||
+    function (tokens, idx, options, env, self) {
+      return self.renderToken(tokens, idx, options);
+    };
+  const defaultTableClose =
+    md.renderer.rules.table_close ||
+    function (tokens, idx, options, env, self) {
+      return self.renderToken(tokens, idx, options);
+    };
+  md.renderer.rules.table_open = function () {
+    return '<div class="table-wrap">' + defaultTableOpen.apply(null, arguments);
+  };
+  md.renderer.rules.table_close = function () {
+    return defaultTableClose.apply(null, arguments) + "</div>";
+  };
+
+  return md;
+}
 
 // ---- 内联 CSS（Web 1.0 instrument-manual 风格）----
 const CSS = `
@@ -158,24 +184,6 @@ const CSS = `
   }
 `;
 
-// 表格包一层 div.table-wrap（Web 1.0 风格外框 + 横向滚动）
-const defaultTableOpen =
-  md.renderer.rules.table_open ||
-  function (tokens, idx, options, env, self) {
-    return self.renderToken(tokens, idx, options);
-  };
-const defaultTableClose =
-  md.renderer.rules.table_close ||
-  function (tokens, idx, options, env, self) {
-    return self.renderToken(tokens, idx, options);
-  };
-md.renderer.rules.table_open = function () {
-  return '<div class="table-wrap">' + defaultTableOpen.apply(null, arguments);
-};
-md.renderer.rules.table_close = function () {
-  return defaultTableClose.apply(null, arguments) + "</div>";
-};
-
 // ---- HTML 外壳 ----
 // ---- 单语页外壳（MPE / ALT_TUNING）----
 function wrapSingle(body, title) {
@@ -199,17 +207,18 @@ ${body}
 }
 
 // ---- 双语手册外壳（单文件 + 按键切换）----
-function wrapManual(bodyZh, bodyEn) {
+function wrapManual(bodyZh, bodyEn, version) {
   var barHtml = '\n    <div class="wg-manual-bar"><button class="wg-manual-lang" type="button">中文 / EN</button></div>\n';
   var bodyZhBar = bodyZh.replace("</h1>", "</h1>" + barHtml, 1);
   var bodyEnBar = bodyEn.replace("</h1>", "</h1>" + barHtml, 1);
+  var titleVersion = version ? ` · ${version}` : "";
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
-  <title>Wingie2 用户手册 · Manual · v4</title>
+  <title>Wingie2 用户手册 · Manual${titleVersion}</title>
   <style>${CSS}
     .wg-manual-bar { display: flex; justify-content: flex-end; margin: 0 0 20px; }
     .wg-manual-lang {
@@ -262,30 +271,40 @@ ${bodyEnBar}
 `;
 }
 
-// ---- 执行 ----
-fs.mkdirSync(OUT, { recursive: true });
+function buildManuals(outDir = OUT) {
+  const md = createMarkdownRenderer();
+  fs.mkdirSync(outDir, { recursive: true });
 
-// 手册：单文件，中英内嵌
-const zhSrc = path.join(REPO, "MANUAL.zh.md");
-const enSrc = path.join(REPO, "MANUAL.en.md");
-if (fs.existsSync(zhSrc) && fs.existsSync(enSrc)) {
-  const manualHtml = wrapManual(md.render(fs.readFileSync(zhSrc, "utf-8")),
-                                md.render(fs.readFileSync(enSrc, "utf-8")));
-  fs.writeFileSync(path.join(OUT, "index.html"), manualHtml, "utf-8");
-  console.log(`✓ MANUAL → ${OUT}/index.html (${manualHtml.length} bytes, 中英单文件)`);
+  // 手册：单文件，中英内嵌
+  const zhSrc = path.join(REPO, "MANUAL.zh.md");
+  const enSrc = path.join(REPO, "MANUAL.en.md");
+  if (fs.existsSync(zhSrc) && fs.existsSync(enSrc)) {
+    const zhMarkdown = fs.readFileSync(zhSrc, "utf-8");
+    const enMarkdown = fs.readFileSync(enSrc, "utf-8");
+    const version = extractManualVersion(zhMarkdown) || extractManualVersion(enMarkdown);
+    const manualHtml = wrapManual(md.render(zhMarkdown), md.render(enMarkdown), version);
+    fs.writeFileSync(path.join(outDir, "index.html"), manualHtml, "utf-8");
+    console.log(`✓ MANUAL → ${outDir}/index.html (${manualHtml.length} bytes, 中英单文件, ${version || "no-version"})`);
+  }
+
+  // 单语参考文档
+  const refs = [
+    { src: "MPE.md", out: "MPE.html", title: "Wingie2 MPE" },
+    { src: "ALT_TUNING.md", out: "ALT_TUNING.html", title: "Wingie2 Alternate Tunings" }
+  ];
+  for (const ref of refs) {
+    const srcPath = path.join(REPO, ref.src);
+    if (!fs.existsSync(srcPath)) { console.error(`跳过：${ref.src}`); continue; }
+    const html = wrapSingle(md.render(fs.readFileSync(srcPath, "utf-8")), ref.title);
+    fs.writeFileSync(path.join(outDir, ref.out), html, "utf-8");
+    console.log(`✓ ${ref.src} → ${outDir}/${ref.out} (${html.length} bytes)`);
+  }
+
+  console.log(`\n完成，输出目录：${outDir}`);
 }
 
-// 单语参考文档
-const refs = [
-  { src: "MPE.md", out: "MPE.html", title: "Wingie2 MPE" },
-  { src: "ALT_TUNING.md", out: "ALT_TUNING.html", title: "Wingie2 Alternate Tunings" }
-];
-for (const ref of refs) {
-  const srcPath = path.join(REPO, ref.src);
-  if (!fs.existsSync(srcPath)) { console.error(`跳过：${ref.src}`); continue; }
-  const html = wrapSingle(md.render(fs.readFileSync(srcPath, "utf-8")), ref.title);
-  fs.writeFileSync(path.join(OUT, ref.out), html, "utf-8");
-  console.log(`✓ ${ref.src} → ${OUT}/${ref.out} (${html.length} bytes)`);
+if (require.main === module) {
+  buildManuals();
+} else {
+  module.exports = { githubSlug, extractManualVersion, wrapManual, wrapSingle, buildManuals };
 }
-
-console.log(`\n完成，输出目录：${OUT}`);
