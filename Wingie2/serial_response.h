@@ -30,7 +30,7 @@ public:
   }
 
   void append(const char *format, ...) __attribute__((format(printf, 2, 3))) {
-    if (!valid || length >= kMaxFrameBytes) return;
+    if (!valid) return;
     va_list arguments;
     va_start(arguments, format);
     const int written = vsnprintf(data + length, sizeof(data) - length, format, arguments);
@@ -291,11 +291,14 @@ inline void encodeSaveOk(JsonResponse &response, uint32_t id) {
                   static_cast<unsigned long>(id));
 }
 
-// 响应溢出 fallback 帧：encode* 后 valid==false 时写入。返回写入长度。
+// 响应溢出 fallback 帧：encode* 后 valid==false 时写入。返回写入长度（按 capacity-1 钳位，B-39）。
 inline size_t encodeResponseTooLarge(char *out, size_t capacity) {
+  if (!out || capacity == 0) return 0;
   const char *fallback = "{\"v\":1,\"id\":0,\"ok\":false,\"error\":{\"code\":\"response_too_large\"}}";
   const int written = snprintf(out, capacity, "%s", fallback);
-  return written < 0 ? 0 : static_cast<size_t>(written);
+  if (written < 0) return 0;
+  const size_t length = static_cast<size_t>(written);
+  return length >= capacity ? (capacity - 1) : length;
 }
 
 }  // namespace wingie_serial

@@ -210,10 +210,15 @@ inline bool parseRequestLine(const char *line, size_t length, Request &request, 
   }
 
   memset(&request, 0, sizeof(request));
-  uint32_t version = 0;
   const char *versionValue = findField(object, "v");
   const char *idValue = findField(object, "id");
   const char *operationValue = findField(object, "op");
+  // 尽早解析 id，使 unsupported_version / missing_field 等报错也能回带原 request.id（B-38）
+  bool hasValidId = false;
+  if (idValue) {
+    hasValidId = parseUnsigned(idValue, request.id, nullptr);
+  }
+  uint32_t version = 0;
   if (!versionValue || !idValue || !operationValue || !parseUnsigned(versionValue, version, nullptr)) {
     setError(error, kParseMissingField);
     return false;
@@ -222,12 +227,27 @@ inline bool parseRequestLine(const char *line, size_t length, Request &request, 
     setError(error, kParseUnsupportedVersion);
     return false;
   }
-  if (!parseUnsigned(idValue, request.id, nullptr)) {
+  if (!hasValidId) {
     setError(error, kParseInvalidField);
     return false;
   }
-  char operationName[16];
+  char operationName[32];
   if (!parseString(operationValue, operationName, sizeof(operationName))) {
+    // 合法 JSON 字符串但超长时识别为 unknown_operation，而非误报 invalid_json（B-38）
+    if (*operationValue == '"') {
+      const char *cursor = operationValue + 1;
+      while (*cursor && *cursor != '"') {
+        if (*cursor == '\\') {
+          setError(error, kParseInvalidField);
+          return false;
+        }
+        cursor++;
+      }
+      if (*cursor == '"') {
+        setError(error, kParseUnknownOperation);
+        return false;
+      }
+    }
     setError(error, kParseInvalidField);
     return false;
   }

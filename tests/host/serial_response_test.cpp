@@ -267,6 +267,28 @@ static void testOverflowInvalidatesMidEncode() {
   assert(response.length < 6 + wingie_serial::kMaxFrameBytes);
 }
 
+static void testExactBoundaryOverflowAndTruncatedFallback() {
+  // B-39: filling exactly kMaxFrameBytes then appending one more byte must invalidate response
+  JsonResponse response;
+  char exact[wingie_serial::kMaxFrameBytes + 1];
+  memset(exact, 'a', wingie_serial::kMaxFrameBytes);
+  exact[wingie_serial::kMaxFrameBytes] = '\0';
+  response.append("%s", exact);
+  assert(response.valid);
+  assert(response.length == wingie_serial::kMaxFrameBytes);
+  response.append("}");
+  assert(!response.valid);
+
+  // encodeResponseTooLarge must clamp returned length to capacity - 1 when buffer is small
+  char smallBuf[16];
+  const size_t smallLen = encodeResponseTooLarge(smallBuf, sizeof(smallBuf));
+  assert(smallLen == sizeof(smallBuf) - 1);
+  assert(smallBuf[sizeof(smallBuf) - 1] == '\0');
+  assert(strlen(smallBuf) == smallLen);
+  assert(encodeResponseTooLarge(smallBuf, 0) == 0);
+  assert(encodeResponseTooLarge(nullptr, 16) == 0);
+}
+
 int main() {
   testHello();
   testError();
@@ -280,5 +302,6 @@ int main() {
   testControlCounts();
   testResponseTooLargeFallback();
   testOverflowInvalidatesMidEncode();
+  testExactBoundaryOverflowAndTruncatedFallback();
   return 0;
 }

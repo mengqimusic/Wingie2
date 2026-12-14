@@ -93,13 +93,25 @@ static void testControlCountsCommand() {
 static void testInvalidRequests() {
   Request request;
   ParseError error;
-  const char *unsupportedVersion = "@{\"v\":2,\"id\":1,\"op\":\"get\"}";
+  const char *unsupportedVersion = "@{\"v\":2,\"id\":42,\"op\":\"get\"}";
   assert(!parseRequestLine(unsupportedVersion, strlen(unsupportedVersion), request, error));
   assert(error.code == kParseUnsupportedVersion);
+  assert(request.id == 42);
+
+  const char *missingOp = "@{\"v\":1,\"id\":77}";
+  assert(!parseRequestLine(missingOp, strlen(missingOp), request, error));
+  assert(error.code == kParseMissingField);
+  assert(request.id == 77);
 
   const char *unknown = "@{\"v\":1,\"id\":1,\"op\":\"unknown\"}";
   assert(!parseRequestLine(unknown, strlen(unknown), request, error));
   assert(error.code == kParseUnknownOperation);
+  assert(request.id == 1);
+
+  const char *longUnknown = "@{\"v\":1,\"id\":99,\"op\":\"some_extremely_long_unknown_operation_name_over_32_bytes\"}";
+  assert(!parseRequestLine(longUnknown, strlen(longUnknown), request, error));
+  assert(error.code == kParseUnknownOperation);
+  assert(request.id == 99);
 
   const char *shortRatios = "@{\"v\":1,\"id\":1,\"op\":\"set\",\"ratios\":[1,2]}";
   assert(!parseRequestLine(shortRatios, strlen(shortRatios), request, error));
