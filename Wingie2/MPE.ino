@@ -103,14 +103,13 @@ byte voice_expression_channel(byte ch, byte voice) {
   return owner != 0 ? owner : fallback;
 }
 
-// 单音（String/Bar）表情源通道：MPE mono owner 优先，否则该侧路由通道。
+// 单音（String/Bar）表情源通道：MPE mono owner 优先（含松键尾音回落），否则该侧路由通道（B-17）。
 byte mono_expression_source(byte ch) {
   taskENTER_CRITICAL(&g_deviceMux);
-  const bool active = mpeMonoState[ch].active;
   const byte owner = mpeMonoState[ch].channel;
   const byte fallback = conventionalPitchChannel[ch];
   taskEXIT_CRITICAL(&g_deviceMux);
-  return active ? owner : fallback;
+  return owner != 0 ? owner : fallback;
 }
 
 float mono_total_bend(byte ch) {
@@ -161,7 +160,10 @@ void set_poly_voice_note(byte ch, byte voice, byte noteValue) {
   state.channel = 0;
   state.note = noteValue;
   state.memberBendSemitones = 0.0f;
+  if (Mode[ch] == POLY_MODE) currentNote[ch] = noteValue;
   taskEXIT_CRITICAL(&g_deviceMux);
+  set_decay_boost(ch, voice, mpe_pressure_decay_delta(voice_expression_channel(ch, voice),
+                                                      wingie_decay::kPressureDepthPerVoiceSeconds));
   apply_poly_voice_pitch(ch, voice);
 }
 
@@ -203,7 +205,10 @@ void set_ratio_voice_note(byte ch, byte voice, byte noteValue) {
   state.channel = 0;
   state.note = noteValue;
   state.memberBendSemitones = 0.0f;
+  if (Mode[ch] == RATIO_MODE) currentNote[ch] = noteValue;
   taskEXIT_CRITICAL(&g_deviceMux);
+  set_decay_boost(ch, voice, mpe_pressure_decay_delta(voice_expression_channel(ch, voice),
+                                                      wingie_decay::kPressureDepthPerVoiceSeconds));
   unmute_ratio_voice(ch, voice);
   apply_ratio_voice_pitch(ch, voice);
 }
@@ -268,11 +273,11 @@ void refresh_side_pitch(byte ch) {
 }
 
 void reset_mpe_performance(uint16_t channelMask) {
+  bool sideAffected[2] = {false, false};
+  taskENTER_CRITICAL(&g_deviceMux);
   for (byte channel = 1; channel <= wingie_mpe::kChannelCount; channel++) {
     if (!(channelMask & wingie_mpe::channelBit(channel))) continue;
-    mpe_state.setPitchBend(channel, 0);
-    mpe_state.selectRpn(channel, 101, 127);
-    mpe_state.selectRpn(channel, 100, 127);
+    mpe_state.resetChannelControllers(channel);
     mpe_state.channels[channel - 1].conventionalRange = {2, 0};
   }
   for (byte ch = 0; ch < 2; ch++) {
@@ -282,14 +287,37 @@ void reset_mpe_performance(uint16_t channelMask) {
       state.active = false;
       state.channel = 0;
       state.memberBendSemitones = 0.0f;
+      decay_boost_seconds[ch][voice] = 0.0f;
+      sideAffected[ch] = true;
     }
     if (channelMask & wingie_mpe::channelBit(conventionalPitchChannel[ch])) {
       conventionalPitchChannel[ch] = 0;
       conventionalPitchBend[ch] = 0.0f;
+      for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
+        decay_boost_seconds[ch][voice] = 0.0f;
+      }
+      sideAffected[ch] = true;
     }
-    if (channelMask & wingie_mpe::channelBit(mpeMonoState[ch].channel)) clear_mpe_mono_assignment(ch);
-    if (serial_config_ready) refresh_side_pitch(ch);
-    reset_voice_expressions(ch);
+    if (channelMask & wingie_mpe::channelBit(mpeMonoState[ch].channel)) {
+      mpeMonoState[ch].active = false;
+      mpeMonoState[ch].channel = 0;
+      mpeMonoState[ch].memberBendSemitones = 0.0f;
+      for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
+        decay_boost_seconds[ch][voice] = 0.0f;
+      }
+      sideAffected[ch] = true;
+    }
+    if (sideAffected[ch]) decay_write_seq[ch]++;
+  }
+  taskEXIT_CRITICAL(&g_deviceMux);
+
+  for (byte ch = 0; ch < 2; ch++) {
+    if (!sideAffected[ch]) continue;
+    currentPitchBend[ch] = mono_total_bend(ch);
+    if (serial_config_ready) {
+      if (Mode[ch] == CAVE_MODE) flush_effective_decay(ch);
+      else refresh_side_pitch(ch);
+    }
   }
 }
 
@@ -327,9 +355,38 @@ bool handle_mpe_note_on(byte channel, byte pitch) {
   if (side < 0) return true;
   const byte ch = static_cast<byte>(side);
   const int mode = Mode[ch];
+
+  // 成员通道复用前，清除双侧所有非活跃槽与非活跃 mono 态上同通道的幽灵归属与衰减增量（B-16）
+  uint8_t clearedVoiceMask = 0;
+  bool clearedMono[2] = {false, false};
+  taskENTER_CRITICAL(&g_deviceMux);
+  clearedVoiceMask = mpe_state.clearInactiveChannelOwnership(channel);
+  for (byte s = 0; s < 2; s++) {
+    if (!mpeMonoState[s].active && mpeMonoState[s].channel == channel) {
+      mpeMonoState[s].channel = 0;
+      mpeMonoState[s].memberBendSemitones = 0.0f;
+      clearedMono[s] = true;
+    }
+  }
+  taskEXIT_CRITICAL(&g_deviceMux);
+
+  for (byte s = 0; s < 2; s++) {
+    const int sMode = Mode[s];
+    if (sMode == POLY_MODE || sMode == RATIO_MODE) {
+      for (byte v = 0; v < wingie_mpe::kVoiceCount; v++) {
+        if (clearedVoiceMask & (1u << (s * wingie_mpe::kVoiceCount + v))) {
+          set_decay_boost(s, v, 0.0f);
+        }
+      }
+    } else if (clearedMono[s] && (sMode == STRING_MODE || sMode == BAR_MODE) && s != ch) {
+      set_side_decay_boost(s, 0.0f);
+    }
+  }
+
   if (mode == POLY_MODE || mode == RATIO_MODE) {
     taskENTER_CRITICAL(&g_deviceMux);
     const int voice = mpe_state.allocateVoice(ch, channel, pitch);
+    if (voice >= 0) currentNote[ch] = pitch;
     taskEXIT_CRITICAL(&g_deviceMux);
     if (voice >= 0) {
       if (mode == RATIO_MODE) unmute_ratio_voice(ch, voice);
@@ -465,11 +522,15 @@ bool handle_mpe_rpn(byte channel, byte number, byte value) {
     mpe_state.selectRpn(channel, number, value);
     return true;
   }
+  if (number == 99 || number == 98) {
+    // MIDI 1.0：收到 NRPN MSB/LSB 时将已选 RPN 复位为 Null (127/127)，避免后续 CC 6/38 误命中残留 RPN（B-19）
+    mpe_state.clearSelectedRpn(channel);
+    return true;
+  }
   if (number != 6 && number != 38) return false;
   if (mpe_state.selectedRpnIs(channel, 0, 6)) {
-    // 单 Zone 策略：仅 Ch1 的 MCM 生效；Ch16 Upper MCM 被忽略（见 MPE.md）。
-    // MPE 开关关闭时 MCM 同样被忽略——开关是 Zone 的唯一权威。
-    if (number == 6 && channel == 1 && mpe_enabled) configure_mpe_zone(value);
+    // 规格定案（B-20 方案 1）：mpe_enabled 是唯一 Zone 权威，忽略 Ch1/Ch16 RPN 6（MCM）；
+    // 开启时始终锁死全 Zone（Ch2–16），照常响应 RPN 0 弯音量程。
     return true;
   }
   if (mpe_state.selectedRpnIs(channel, 0, 0)) {
@@ -479,8 +540,64 @@ bool handle_mpe_rpn(byte channel, byte number, byte value) {
   return false;
 }
 
+// MIDI Channel Mode Messages：CC 123 (All Notes Off) / CC 121 (Reset All Controllers)（B-42）
+bool handle_channel_mode_cc(byte channel, byte number) {
+  if (number == 123) {
+    if (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone &&
+        mpe_state.channelIsManager(channel)) {
+      taskENTER_CRITICAL(&g_deviceMux);
+      mpe_state.releaseAllZoneVoices(wingie_mpe::kLowerZone);
+      for (byte ch = 0; ch < 2; ch++) {
+        if (mpeMonoState[ch].channel != 0) mpeMonoState[ch].active = false;
+      }
+      taskEXIT_CRITICAL(&g_deviceMux);
+    } else {
+      taskENTER_CRITICAL(&g_deviceMux);
+      mpe_state.releaseChannelVoices(channel);
+      for (byte ch = 0; ch < 2; ch++) {
+        if (mpeMonoState[ch].channel == channel) mpeMonoState[ch].active = false;
+      }
+      taskEXIT_CRITICAL(&g_deviceMux);
+    }
+    return true;
+  }
+  if (number == 121) {
+    if (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone) {
+      if (mpe_state.channelIsManager(channel)) {
+        taskENTER_CRITICAL(&g_deviceMux);
+        for (byte c = 1; c <= wingie_mpe::kChannelCount; c++) {
+          if (mpe_state.zoneForChannel(c) == wingie_mpe::kLowerZone) {
+            mpe_state.resetChannelControllers(c);
+          }
+        }
+        taskEXIT_CRITICAL(&g_deviceMux);
+        refresh_mpe_zone_pitch();
+      } else {
+        taskENTER_CRITICAL(&g_deviceMux);
+        mpe_state.resetChannelControllers(channel);
+        taskEXIT_CRITICAL(&g_deviceMux);
+        refresh_mpe_member_pitch(channel);
+      }
+      return true;
+    }
+    taskENTER_CRITICAL(&g_deviceMux);
+    mpe_state.resetChannelControllers(channel);
+    taskEXIT_CRITICAL(&g_deviceMux);
+    if (channel == midi_ch_l) set_conventional_side_pitch(0, channel);
+    if (channel == midi_ch_r) set_conventional_side_pitch(1, channel);
+    if (channel == midi_ch_both) {
+      set_conventional_side_pitch(0, channel);
+      set_conventional_side_pitch(1, channel);
+    }
+    refresh_conventional_side_expression(channel);
+    return true;
+  }
+  return false;
+}
+
 bool handle_mpe_control_change(byte channel, byte number, byte value) {
   if (handle_mpe_rpn(channel, number, value)) return true;
+  if (handle_channel_mode_cc(channel, number)) return true;
   if (mpe_state.zoneForChannel(channel) != wingie_mpe::kLowerZone) return false;
   if (mpe_state.channelIsManager(channel)) {
     // 单 Manager 全局语义：Ch1 CC 同时作用左右两侧。
@@ -491,7 +608,9 @@ bool handle_mpe_control_change(byte channel, byte number, byte value) {
   if (number == 74) {
     // 成员通道 CC74 = 满压后第二段行程：锁存后走与 0xD0 相同的表情刷新链
     // （poly/ratio per-voice，string/bar 整侧）。
+    taskENTER_CRITICAL(&g_deviceMux);
     mpe_state.setTimbre(channel, value);
+    taskEXIT_CRITICAL(&g_deviceMux);
     refresh_mpe_member_expression(channel);
   }
   return true;
@@ -501,7 +620,9 @@ void handlePitchBend(byte channel, int bend) {
 #if MIDI_DIAGNOSTICS
   recordMidiPitchBend(channel, bend);
 #endif
+  taskENTER_CRITICAL(&g_deviceMux);
   mpe_state.setPitchBend(channel, bend);
+  taskEXIT_CRITICAL(&g_deviceMux);
   if (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone) {
     if (mpe_state.channelIsManager(channel)) {
       refresh_side_pitch(0);
@@ -531,11 +652,17 @@ void refresh_conventional_side_expression(byte channel) {
 }
 
 void handleChannelPressure(byte channel, byte value) {
-  mpe_state.setPressure(channel, value);
   if (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone) {
+    // Manager 通道不映射 0xD0 压力：先早退再锁存，避免污染 Ch1 pressure（B-37）
     if (mpe_state.channelIsManager(channel)) return;
+    taskENTER_CRITICAL(&g_deviceMux);
+    mpe_state.setPressure(channel, value);
+    taskEXIT_CRITICAL(&g_deviceMux);
     refresh_mpe_member_expression(channel);
     return;
   }
+  taskENTER_CRITICAL(&g_deviceMux);
+  mpe_state.setPressure(channel, value);
+  taskEXIT_CRITICAL(&g_deviceMux);
   refresh_conventional_side_expression(channel);
 }

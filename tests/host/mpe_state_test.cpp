@@ -127,6 +127,93 @@ void testTimbreState() {
   assert(state.pressure(2) == 0);
 }
 
+void testClearInactiveChannelOwnershipOnReuse() {
+  // B-16: same-side & cross-side ghost channel ownership cleared when member channel is reused
+  State state;
+  state.reset();
+  state.configureZone(kLowerZone, kFullZoneMemberCount);
+
+  assert(state.allocateVoice(0, 2, 60) == 0);
+  assert(state.allocateVoice(1, 3, 62) == 0);
+  assert(state.allocateVoice(0, 4, 64) == 1);
+  assert(state.allocateVoice(1, 5, 65) == 1);
+
+  // Release Ch2 (L.v0) and Ch4 (L.v1); both retain .channel for release-tail expression
+  assert(state.releaseVoice(0, 2, 60) == 0);
+  assert(state.releaseVoice(0, 4, 64) == 1);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 2);
+  assert(!state.voices[0][1].active && state.voices[0][1].channel == 4);
+
+  // Before reusing Ch4 on side 0 (which will take inactive L.v0), clear ghost Ch4 on L.v1
+  const uint8_t mask = state.clearInactiveChannelOwnership(4);
+  assert(mask == static_cast<uint8_t>(1u << (0 * kVoiceCount + 1)));
+  assert(state.voices[0][1].channel == 0);
+  assert(state.voices[0][0].channel == 2); // unrelated channel untouched
+  assert(state.voices[1][0].active && state.voices[1][0].channel == 3);
+
+  // Cross-side reuse of Ch2 on side 1 clears released Ch2 on side 0 without touching active slots
+  const uint8_t crossMask = state.clearInactiveChannelOwnership(2);
+  assert(crossMask == static_cast<uint8_t>(1u << (0 * kVoiceCount + 0)));
+  assert(state.voices[0][0].channel == 0);
+
+  // Active voices on reused channel are NOT cleared by clearInactiveChannelOwnership
+  assert(state.allocateVoice(1, 2, 72) == 2);
+  assert(state.clearInactiveChannelOwnership(2) == 0);
+  assert(state.voices[1][2].active && state.voices[1][2].channel == 2);
+}
+
+void testNrpnClearsSelectedRpn() {
+  // B-19: selecting NRPN (CC 98/99) must reset selected RPN to Null (127/127)
+  State state;
+  state.reset();
+  state.configureZone(kLowerZone, kFullZoneMemberCount);
+  state.selectRpn(1, 101, 0);
+  state.selectRpn(1, 100, 0);
+  assert(state.selectedRpnIs(1, 0, 0));
+
+  state.clearSelectedRpn(1);
+  assert(!state.selectedRpnIs(1, 0, 0));
+  assert(!state.selectedRpnIs(1, 0, 6));
+  assert(state.selectedRpnIs(1, 127, 127));
+}
+
+void testChannelModeAllNotesOffAndResetControllers() {
+  // B-18 & B-42: CC 123 releases active voices; CC 121 resets bend/pressure/timbre/RPN while keeping PB range
+  State state;
+  state.reset();
+  state.configureZone(kLowerZone, kFullZoneMemberCount);
+  state.setPitchBendRange(2, 24, 0);
+  state.setPitchBendRange(1, 12, 0);
+  state.setPitchBend(1, 4096);
+  state.setPitchBend(2, 4096);
+  state.setPressure(2, 127);
+  state.setTimbre(2, 100);
+  state.selectRpn(2, 101, 0);
+  state.selectRpn(2, 100, 0);
+
+  assert(state.allocateVoice(0, 2, 60) == 0);
+  assert(state.allocateVoice(1, 3, 64) == 0);
+  assert(state.voices[0][0].active && state.voices[1][0].active);
+
+  // Member CC 123 releases only channel 2
+  state.releaseChannelVoices(2);
+  assert(!state.voices[0][0].active && state.voices[0][0].channel == 2);
+  assert(state.voices[1][0].active && state.voices[1][0].channel == 3);
+
+  // Manager CC 123 releases all remaining active zone voices
+  state.releaseAllZoneVoices(kLowerZone);
+  assert(!state.voices[1][0].active && state.voices[1][0].channel == 3);
+
+  // CC 121 resets pitch bend, pressure, timbre, selected RPN, preserving pitch bend range
+  state.resetChannelControllers(2);
+  assert(state.channels[1].pitchBend == 0);
+  assert(state.pressure(2) == 0);
+  assert(state.timbre(2) == 0);
+  assert(state.selectedRpnIs(2, 127, 127));
+  assert(state.pitchBendRange(2).semitones == 24);
+  assert(state.pitchBendRange(1).semitones == 12);
+}
+
 int main() {
   testFullZoneClaimsAllChannels();
   testEmptyZoneClaimsNothing();
@@ -136,5 +223,8 @@ int main() {
   testConventionalAndMpePitchRemainIsolated();
   testChannelExpressionState();
   testTimbreState();
+  testClearInactiveChannelOwnershipOnReuse();
+  testNrpnClearsSelectedRpn();
+  testChannelModeAllNotesOffAndResetControllers();
   return 0;
 }

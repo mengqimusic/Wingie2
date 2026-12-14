@@ -7,7 +7,7 @@ struct MidiDiagnosticChannel {
 };
 
 struct MidiDiagnosticState {
-  MidiDiagnosticChannel channel[2];
+  MidiDiagnosticChannel channel[wingie_mpe::kChannelCount];
   uint32_t readCalls;
   uint32_t parsedMessages;
   uint32_t parseErrors;
@@ -22,9 +22,8 @@ struct MidiDiagnosticState {
 MidiDiagnosticState midiDiagnostic;
 
 int diagnosticChannelIndex(byte channel) {
-  if (channel == 1) return 0;
-  if (channel == 2) return 1;
-  return -1;
+  if (channel < 1 || channel > wingie_mpe::kChannelCount) return -1;
+  return static_cast<int>(channel) - 1;
 }
 
 void resetMidiDiagnostics() {
@@ -67,14 +66,16 @@ void printMidiDiagnostics() {
                 (unsigned long)midiDiagnostic.parseErrors,
                 midiDiagnostic.lastError,
                 midiDiagnostic.maxRxAvailable);
-  for (int ch = 0; ch < 2; ch++) {
+  for (int ch = 0; ch < wingie_mpe::kChannelCount; ch++) {
+    if (ch >= 2 && midiDiagnostic.channel[ch].noteOnCount == 0 &&
+        midiDiagnostic.channel[ch].noteOffCount == 0) continue;
     Serial.printf("MIDI_DIAG ch=%d on=%lu off=%lu last_pitch=%u last_velocity=%u mode=%d current_poly=%d\n",
                   ch + 1,
                   (unsigned long)midiDiagnostic.channel[ch].noteOnCount,
                   (unsigned long)midiDiagnostic.channel[ch].noteOffCount,
                   midiDiagnostic.channel[ch].lastPitch,
                   midiDiagnostic.channel[ch].lastVelocity,
-                  Mode[ch], currentPoly[ch]);
+                  ch < 2 ? Mode[ch] : -1, ch < 2 ? currentPoly[ch] : -1);
   }
   Serial.printf("MIDI_DIAG left_note=%.1f left_poly=%.1f,%.1f,%.1f\n",
                 static_cast<float>(currentNote[0]),
@@ -102,8 +103,15 @@ void printMidiDiagnostics() {
                     voice_decay_boost(ch, voice));
     }
   }
-  Serial.printf("EXPR ch2 pressure=%u ch3 pressure=%u\n",
-                mpe_state.pressure(2), mpe_state.pressure(3));
+  Serial.printf("EXPR ch2 pressure=%u timbre=%u ch3 pressure=%u timbre=%u\n",
+                mpe_state.pressure(2), mpe_state.timbre(2),
+                mpe_state.pressure(3), mpe_state.timbre(3));
+  for (byte ch = 1; ch <= wingie_mpe::kChannelCount; ch++) {
+    if (ch == 2 || ch == 3) continue;
+    if (mpe_state.pressure(ch) == 0 && mpe_state.timbre(ch) == 0) continue;
+    Serial.printf("EXPR ch%u pressure=%u timbre=%u\n",
+                  ch, mpe_state.pressure(ch), mpe_state.timbre(ch));
+  }
   Serial.printf("ANTI_FEEDBACK enabled=%.0f energy_limit=%.6f rho_guard=%.6f\n",
                 dsp.getParamValue("anti_feedback_enabled"),
                 dsp.getParamValue("anti_feedback_energy_limit"),
@@ -136,6 +144,9 @@ void serviceMidiDiagnostics() {
     midiDiagnostic.maxRxAvailable = available;
   }
   midiDiagnostic.readCalls++;
-  if (MIDI.read()) midiDiagnostic.parsedMessages++;
+  if (MIDI.read()) {
+    midi_rx_count++;
+    midiDiagnostic.parsedMessages++;
+  }
 }
 #endif

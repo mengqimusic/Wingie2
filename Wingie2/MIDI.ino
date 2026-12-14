@@ -42,8 +42,10 @@ void MIDISetPitch(int ch, int mode, int pitch, byte channel) {
   }
 
   else if (mode == POLY_MODE || mode == RATIO_MODE) {
+    taskENTER_CRITICAL(&g_deviceMux);
     conventionalPitchChannel[ch] = channel;
     conventionalPitchBend[ch] = mpe_state.channelPitchBendSemitones(channel);
+    taskEXIT_CRITICAL(&g_deviceMux);
     cycle_voice_note(ch, pitch);
   }
 
@@ -81,7 +83,9 @@ void handleControlChange (byte channel, byte number, byte value) {
 
   if (number == 74) {
     // Osmose 满压后的第二段行程在常规通道同样发 CC74：与 0xD0 同一条整侧 decay 路径。
+    taskENTER_CRITICAL(&g_deviceMux);
     mpe_state.setTimbre(channel, value);
+    taskEXIT_CRITICAL(&g_deviceMux);
     refresh_conventional_side_expression(channel);
   }
 

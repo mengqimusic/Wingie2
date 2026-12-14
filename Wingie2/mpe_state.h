@@ -168,6 +168,22 @@ struct State {
     if (controller == 100) state.rpnLsb = value;
   }
 
+  void clearSelectedRpn(uint8_t channel) {
+    if (channel < 1 || channel > kChannelCount) return;
+    channels[channel - 1].rpnMsb = 127;
+    channels[channel - 1].rpnLsb = 127;
+  }
+
+  void resetChannelControllers(uint8_t channel) {
+    if (channel < 1 || channel > kChannelCount) return;
+    ChannelState &state = channels[channel - 1];
+    state.pitchBend = 0;
+    state.pressure = 0;
+    state.timbre = 0;
+    state.rpnMsb = 127;
+    state.rpnLsb = 127;
+  }
+
   bool selectedRpnIs(uint8_t channel, uint8_t msb, uint8_t lsb) const {
     if (channel < 1 || channel > kChannelCount) return false;
     const ChannelState &state = channels[channel - 1];
@@ -279,6 +295,50 @@ struct State {
     }
     if (selected >= 0) voices[side][selected].active = false;
     return selected;
+  }
+
+  // 同一 member channel 复用触发新 Note On 前，清除双侧所有非活跃槽上该通道的残留归属（B-16）。
+  // 返回 6-bit 掩码（bit = side * kVoiceCount + voice）指示被清理的槽位。
+  uint8_t clearInactiveChannelOwnership(uint8_t channel) {
+    if (channel == 0) return 0;
+    uint8_t clearedMask = 0;
+    for (uint8_t side = 0; side < kSideCount; side++) {
+      for (uint8_t voice = 0; voice < kVoiceCount; voice++) {
+        VoiceState &state = voices[side][voice];
+        if (!state.active && state.channel == channel) {
+          state.channel = 0;
+          state.memberBendSemitones = 0.0f;
+          clearedMask |= static_cast<uint8_t>(1u << (side * kVoiceCount + voice));
+        }
+      }
+    }
+    return clearedMask;
+  }
+
+  // CC 123 (All Notes Off)：释放指定通道在双侧的所有活跃声部，保留 channel 供松键表情回落。
+  void releaseChannelVoices(uint8_t channel) {
+    if (channel == 0) return;
+    for (uint8_t side = 0; side < kSideCount; side++) {
+      for (uint8_t voice = 0; voice < kVoiceCount; voice++) {
+        VoiceState &state = voices[side][voice];
+        if (state.active && state.channel == channel) {
+          state.active = false;
+        }
+      }
+    }
+  }
+
+  // CC 123 on Manager：释放指定 Zone 内所有活跃声部。
+  void releaseAllZoneVoices(uint8_t zone) {
+    if (!zoneIsActive(zone)) return;
+    for (uint8_t side = 0; side < kSideCount; side++) {
+      for (uint8_t voice = 0; voice < kVoiceCount; voice++) {
+        VoiceState &state = voices[side][voice];
+        if (state.active && zoneForChannel(state.channel) == static_cast<int8_t>(zone)) {
+          state.active = false;
+        }
+      }
+    }
   }
 
   void clearVoiceOwnership(uint8_t side) {
