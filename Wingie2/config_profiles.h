@@ -100,10 +100,12 @@ inline bool finite(float value) {
 
 inline bool ratioToMilli(float value, uint32_t &ratioMilli) {
   if (!finite(value) || value < kRatioMin || value > kRatioMax) return false;
-  const long rounded = lroundf(value * kRatioScale);
-  if (rounded < lroundf(kRatioMin * kRatioScale) || rounded > lroundf(kRatioMax * kRatioScale)) return false;
-  const float canonical = static_cast<float>(rounded) / kRatioScale;
-  if (fabsf(value - canonical) > (kRatioStep * 0.51f)) return false;
+  const double valueDouble = static_cast<double>(value);
+  const long rounded = lround(valueDouble * static_cast<double>(kRatioScale));
+  if (rounded < lround(static_cast<double>(kRatioMin) * kRatioScale) ||
+      rounded > lround(static_cast<double>(kRatioMax) * kRatioScale)) return false;
+  const double canonical = static_cast<double>(rounded) / static_cast<double>(kRatioScale);
+  if (fabs(valueDouble - canonical) > (static_cast<double>(kRatioStep) * 0.51)) return false;
   ratioMilli = static_cast<uint32_t>(rounded);
   return true;
 }
@@ -112,17 +114,19 @@ inline bool canonicalizeCaveFrequency(float value, float &canonical) {
   if (!finite(value)) return false;
   if (value < kCaveFrequencyMin) value = kCaveFrequencyMin;
   if (value > kCaveFrequencyMax) value = kCaveFrequencyMax;
-  canonical = static_cast<float>(lroundf(value * kCaveFrequencyScale)) / kCaveFrequencyScale;
+  const double scaled = static_cast<double>(value) * static_cast<double>(kCaveFrequencyScale);
+  canonical = static_cast<float>(static_cast<double>(lround(scaled)) / static_cast<double>(kCaveFrequencyScale));
   return true;
 }
 
 inline bool caveFrequencyToCentiHz(float value, uint32_t &frequencyCentiHz) {
   if (!finite(value) || value < kCaveFrequencyMin || value > kCaveFrequencyMax) return false;
-  const long rounded = lroundf(value * kCaveFrequencyScale);
-  if (rounded < lroundf(kCaveFrequencyMin * kCaveFrequencyScale) ||
-      rounded > lroundf(kCaveFrequencyMax * kCaveFrequencyScale)) return false;
-  const float canonical = static_cast<float>(rounded) / kCaveFrequencyScale;
-  if (fabsf(value - canonical) > (kCaveFrequencyStep * 0.51f)) return false;
+  const double valueDouble = static_cast<double>(value);
+  const long rounded = lround(valueDouble * static_cast<double>(kCaveFrequencyScale));
+  if (rounded < lround(static_cast<double>(kCaveFrequencyMin) * kCaveFrequencyScale) ||
+      rounded > lround(static_cast<double>(kCaveFrequencyMax) * kCaveFrequencyScale)) return false;
+  const double canonical = static_cast<double>(rounded) / static_cast<double>(kCaveFrequencyScale);
+  if (fabs(valueDouble - canonical) > (static_cast<double>(kCaveFrequencyStep) * 0.51)) return false;
   frequencyCentiHz = static_cast<uint32_t>(rounded);
   return true;
 }

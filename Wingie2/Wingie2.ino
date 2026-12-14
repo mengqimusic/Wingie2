@@ -27,6 +27,7 @@
 #include <Adafruit_AW9523.h>
 #include <Wire.h>
 #include "Wingie2.h"
+#include "alt_tuning.h"
 #include "config_profiles.h"
 #include "decay_expression.h"
 #include "device_state.h"
@@ -235,32 +236,8 @@ volatile bool serial_config_ready = false;
 bool load_cave_bank_from_preferences(Preferences &store, byte ch, byte bank, bool unquantized);
 bool save_unquantized_cave_preferences(Preferences &store);
 
-// alternate tunings
-static const float alt_tunings[8][12] = {
-  // 0: Centaur (Kraig Grady)
-  { 1., 21./20., 9./8., 7./6., 5./4., 4./3., 7./5., 3./2., 14./9., 5./3., 7./4.,  15./8. },
-  // 1: Harp of New Albion (Terry Riley)
-  { 1., 16./15., 9./8., 6./5., 5./4., 4./3., 64./45., 3./2.,  8./5., 5./3., 16./9., 15./8. },
-  // 2: Wendy Carlos' harmonic scale (also Ben Johnston)
-  { 1., 17./16., 9./8., 19./16., 5./4., 21./16., 11./8., 3./2., 13./8., 27./16., 7./4., 15./8. },
-  // 3: Well Tuned Piano (La Monte Young)
-  { 1., 567./512., 9./8., 147./128., 21./16., 1323./1024., 189./128., 3./2., 49./32., 7./4., 441./256., 63./32. },
-  // 4: Meta Slendro (Meru C, per Grady & Wilson)
-  { 1., 65./64., 9./8., 37./32., 151./128., 5./4., 21./16., 43./32., 3./2., 49./32., 7./4., 57./32. },
-  // 5: bihexany (Gene Ward Smith)
-  { 1., 35./33., 7./6., 5./4., 14./11., 15./11., 3./2., 35./22., 5./3., 7./4., 20./11., 21./11. },
-  // 6: Hexachordal dodecaphonic (Paul Erlich)
-  //   1 109.0909 218.1818 327.2727 436.363 491.9192 600.0000 709.0909 818.1818 927.2727 1036.3636 1145.4545
-  { 1., 1.065041, 1.134313, 1.208089, 1.286664, 1.328624, 1.414214, 1.506196, 1.60416, 1.708496, 1.819619, 1.937969 },
-  // 7: Augmented[12] (15EDO subset per Mike Smith & Paul Erlich)
-  //   1 160 240 320 400 560 640 720 800 960 1040 1120
-  { 1., 1.096825, 1.148698, 1.203025, 1.259921, 1.381913, 1.447269, 1.515717, 1.587401, 1.741101, 1.823445, 1.909683 },
-};
-
-// tuning table for notes MIN_NOTE through MAX_NOTE+6
-// (we add an additional 6 notes to accommodate cave tuning in the high octave)
-// indexed by note-MIN_NOTE
-float frequencies[NUM_NOTES+6];
+// alternate tunings（单一真值定义于 alt_tuning.h）
+float frequencies[wingie_tuning::kFreqTableSize];
 
 //
 // global settings
@@ -416,19 +393,22 @@ void persist_line_input_mono_now() {
   }
 }
 
-// 单一入口：启用/禁用 alternate tuning 的完整状态机
-// index >= 0 启用（选择 0-7 调律），index < 0 禁用并恢复未量化 cave
-// persist_backup: 启用时是否立即把未量化备份写入 NVS（MIDI 路径需要，Web/boot 不需要）
-void set_alt_tuning(int index, bool persist_backup) {
+// 单一入口：启用/禁用 alternate tuning 的完整状态机（MIDI / Web / 启动按键统一延迟落盘）
+// index >= 0 启用（选择 0-7 调律），index < 0 禁用并仅在确实处于备选调律时恢复未量化 cave
+void set_alt_tuning(int index) {
   if (index < 0) {
-    if (unq_caves_store) {
+    if (use_alt_tuning != 0 && unq_caves_store) {
       restore_caves_to_unq();
+    }
+    if (unq_caves_store) {
       unq_caves_store = false;
+      tuning_preferences_dirty = true;
     }
     use_alt_tuning = 0;
     alt_tuning_index = -1;
-    alt_tuning_set(-1);
+    // 跨核写序：先关 use_alt_tuning 再清比例，避免 Core 0 看到未就绪比例
     dsp.setParamValue("use_alt_tuning", 0);
+    alt_tuning_set(-1);
   } else {
     if (!use_alt_tuning) {
       store_unq_caves();
@@ -436,35 +416,29 @@ void set_alt_tuning(int index, bool persist_backup) {
     }
     use_alt_tuning = 1;
     alt_tuning_index = index;
-    dsp.setParamValue("use_alt_tuning", 1);
+    // 跨核写序：先写完 12 个比例再开 use_alt_tuning，消除 16 Hz 音高塌陷毛刺
     alt_tuning_set(index);
+    dsp.setParamValue("use_alt_tuning", 1);
     tune_caves();
-    if (persist_backup) store_unq_caves_to_prefs(false);
   }
 }
 
-// create an array of the ratios used in this tuning
-// tuning param >= 0 is index into ratios
-// tuning param < 0 set ratios to 0
+// Write the 12 ratios for this tuning into DSP (tuning < 0 resets to neutral 1.0f).
+// Logging is placed after the DSP writes to keep the cross-core update window minimal.
 void alt_tuning_set(int tuning) {
-  char buff[20];
-  std::string str;
-  float ratio = 0.0;
+  char buff[24];
+  for (int i = 0; i < 12; i++) {
+    snprintf(buff, sizeof(buff), "alt_tuning_ratio_%d", i);
+    const float ratio = (tuning >= 0 && tuning < wingie_tuning::kAltTuningCount)
+                            ? wingie_tuning::kAltTunings[tuning][i]
+                            : 1.0f;
+    dsp.setParamValue(buff, ratio);
+  }
 
   if (tuning < 0) {
     Serial.printf("Clearing alt tuning ratios\n");
   } else {
     Serial.printf("Setting alt tuning ratios (index = %d)\n", tuning);
-  }
-
-  for (int i = 0; i < 12; i++) {
-    snprintf(buff, sizeof(buff), "alt_tuning_ratio_%d", i);
-    str = buff;
-    if (tuning >= 0) {
-      ratio = alt_tunings[tuning][i];
-    }
-    dsp.setParamValue(str, ratio);
-    // Serial.printf("%s = %f -> %f\n", str, ratio, dsp.getParamValue(str));
   }
 }
 
@@ -484,14 +458,14 @@ int get_int_from_sliders() {
 
 // standard conversion, MIDI note to frequency (equal temperament)
 float mtof(int note) {
-  return a3_freq * pow(2., (note - 69.) / 12.);
+  return wingie_tuning::mtof(a3_freq, note);
 }
 
 float configured_note_frequency(int midiNote) {
   if (!use_alt_tuning || alt_tuning_index < 0) return mtof(midiNote);
   int degree = midiNote % 12;
   if (degree < 0) degree += 12;
-  return mtof(midiNote - degree) * alt_tunings[alt_tuning_index][degree];
+  return mtof(midiNote - degree) * wingie_tuning::kAltTunings[alt_tuning_index][degree];
 }
 
 float pitched_mode_ratio(byte mode, uint8_t index) {
@@ -571,7 +545,7 @@ float mtoq(int note, float base) {
     return mtof(note);
   }
 
-  return base * alt_tunings[alt_tuning_index][note % 12];
+  return wingie_tuning::mtoq(a3_freq, alt_tuning_index, note, base);
 }
 
 // build a simple lookup table with frequencies for all notes in the range we support
@@ -584,41 +558,7 @@ void build_freq_table() {
 
   // always get current value
   a3_freq = dsp.getParamValue("a3_freq");
-
-  // some pre-computation to make things faster
-  float c_freq[6] = {
-    mtof(36),
-    mtof(48),
-    mtof(60),
-    mtof(72),
-    mtof(84),
-    mtof(96)
-  };
-  
-  // we extend a further 6 notes so that we can fill up
-  // all the cave slots in the higher octave
-  const int num_notes = NUM_NOTES + 6;
-
-  for (int i = 0; i < num_notes; i++) {
-    const int note = MIN_NOTE + i;
-
-    float base;
-    if (36 <= note && note <= 47) {
-      base = c_freq[0];
-    } else if (48 <= note && note <= 59) {
-      base = c_freq[1];
-    } else if (60 <= note && note <= 71) {
-      base = c_freq[2];
-    } else if (72 <= note && note <= 83) {
-      base = c_freq[3];
-    } else if (84 <= note && note <= 96) {
-      base = c_freq[4];
-    } else {
-      base = c_freq[5];
-    }
-
-    wingie_config::canonicalizeCaveFrequency(mtoq(note, base), frequencies[i]);
-  }
+  wingie_tuning::buildFreqTable(a3_freq, alt_tuning_index, frequencies);
 }
 
 // tune caves to match the current alternate tuning (if any).

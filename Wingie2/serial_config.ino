@@ -172,7 +172,7 @@ bool quantizeIntegerParameter(float value, int minimum, int maximum, int &canoni
 }
 
 void setWebTuning(int tuning) {
-  set_alt_tuning(tuning, false);
+  set_alt_tuning(tuning);
   tuning_preferences_dirty = true;
   apply_note_profiles_to_dsp();
 }

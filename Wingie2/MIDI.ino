@@ -1,7 +1,7 @@
 #include "device_state.h"
 
 void apply_note_profiles_to_dsp();
-void set_alt_tuning(int index, bool persist_backup);
+void set_alt_tuning(int index);
 
 void handleNoteOn (byte channel, byte pitch, byte velocity) {
 #if MIDI_DIAGNOSTICS
@@ -53,11 +53,11 @@ void MIDISetTuning(byte cc, byte value) {
   if (cc == CC_TUNING) {
     const int previousTuning = use_alt_tuning ? alt_tuning_index : -1;
     if (value == 0) {
-      set_alt_tuning(-1, false);
+      set_alt_tuning(-1);
       Serial.println("MIDI: Alt tuning disabled");
     } else if (value < 9) {
       int t = value - 1;
-      set_alt_tuning(t, true);
+      set_alt_tuning(t);
       Serial.printf("MIDI: Alt tuning enabled: %d\n", t);
     }
     if ((use_alt_tuning ? alt_tuning_index : -1) != previousTuning) tuning_preferences_dirty = true;

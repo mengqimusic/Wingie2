@@ -92,6 +92,22 @@ static void testCaveValidation() {
   assert(!validateCaveBank(frequencies, mute, kRatioCount));
   frequencies[8] = NAN;
   assert(!validateCaveBank(frequencies, mute, kRatioCount));
+
+  // B-33: high-frequency .xx5 values (>2048 Hz) previously rejected due to float32 ULP drift
+  const float highHalfCentiValues[] = {
+    2048.045f, 3000.005f, 4096.215f, 5000.005f, 8192.125f, 12345.675f, 15999.995f
+  };
+  for (float value : highHalfCentiValues) {
+    uint32_t centiHz = 0;
+    assert(caveFrequencyToCentiHz(value, centiHz));
+    assert(centiHz >= 1600 && centiHz <= 1600000);
+  }
+  uint32_t ignored = 0;
+  assert(!caveFrequencyToCentiHz(15.994f, ignored));
+  assert(!caveFrequencyToCentiHz(16000.006f, ignored));
+  assert(!caveFrequencyToCentiHz(-100.0f, ignored));
+  assert(!caveFrequencyToCentiHz(INFINITY, ignored));
+  assert(!caveFrequencyToCentiHz(NAN, ignored));
 }
 
 static void testCaveRoundTripAndLegacyMatch() {

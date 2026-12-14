@@ -150,22 +150,44 @@ void control(void *pvParameters) {
   line_input_mono = prefs.getBool("line_input_mono", false);
   apply_line_input_mono();
   Serial.printf("line_input_mono = %d, active = %d\n", line_input_mono, line_input_mono_active);
-  float a3_freq_offset = prefs.getFloat("a3_freq_offset", 0);
-  a3_freq = 440. + a3_freq_offset;
+  float a3_freq_offset = prefs.getFloat("a3_freq_offset", 0.0f);
+  a3_freq = wingie_config::kDefaultA3Frequency + a3_freq_offset;
+  if (!isfinite(a3_freq) || a3_freq < wingie_config::kA3FrequencyMin - 0.005f ||
+      a3_freq > wingie_config::kA3FrequencyMax + 0.005f) {
+    a3_freq = wingie_config::kDefaultA3Frequency;
+  }
   dsp.setParamValue("a3_freq", a3_freq);
   Serial.printf("a3_freq = %.2f\n", a3_freq);
+
   pre_clip_gain = prefs.getFloat("pre_clip_gain", wingie_config::kDefaultPreClipGain);
+  if (!isfinite(pre_clip_gain) || pre_clip_gain < wingie_config::kPreClipGainMin - 0.0005f ||
+      pre_clip_gain > wingie_config::kClipGainMax + 0.0005f) {
+    pre_clip_gain = wingie_config::kDefaultPreClipGain;
+  }
   dsp.setParamValue("pre_clip_gain", pre_clip_gain);
   Serial.printf("pre_clip_gain = %.4f\n", pre_clip_gain);
+
   post_clip_gain = prefs.getFloat("post_clip_gain", wingie_config::kDefaultPostClipGain);
+  if (!isfinite(post_clip_gain) || post_clip_gain < wingie_config::kPostClipGainMin - 0.0005f ||
+      post_clip_gain > wingie_config::kClipGainMax + 0.0005f) {
+    post_clip_gain = wingie_config::kDefaultPostClipGain;
+  }
   dsp.setParamValue("post_clip_gain", post_clip_gain);
   Serial.printf("post_clip_gain = %.4f\n", post_clip_gain);
 
   left_thresh = prefs.getFloat("left_thresh", wingie_config::kDefaultThreshold);
+  if (!isfinite(left_thresh) || left_thresh < wingie_config::kThresholdMin - 0.0005f ||
+      left_thresh > wingie_config::kThresholdMax + 0.0005f) {
+    left_thresh = wingie_config::kDefaultThreshold;
+  }
   dsp.setParamValue("left_thresh", left_thresh);
   Serial.printf("left_thresh = %.4f\n", left_thresh);
 
   right_thresh = prefs.getFloat("right_thresh", wingie_config::kDefaultThreshold);
+  if (!isfinite(right_thresh) || right_thresh < wingie_config::kThresholdMin - 0.0005f ||
+      right_thresh > wingie_config::kThresholdMax + 0.0005f) {
+    right_thresh = wingie_config::kDefaultThreshold;
+  }
   dsp.setParamValue("right_thresh", right_thresh);
   Serial.printf("right_thresh = %.4f\n", right_thresh);
 
@@ -198,8 +220,8 @@ void control(void *pvParameters) {
 
       char str_cm_f[160];
       char str_cm_ms[100];
-      sprintf(str_cm_f, "ch %d cave %d frequency  =", cave, ch);
-      sprintf(str_cm_ms, "ch %d cave %d mute state =", cave, ch);
+      sprintf(str_cm_f, "ch %d cave %d frequency  =", ch, cave);
+      sprintf(str_cm_ms, "ch %d cave %d mute state =", ch, cave);
       for (int v = 0; v < 9; v++) {
         char tmp[20];
         sprintf(tmp, " %8.2f", cm_freq[ch][cave][v]);
@@ -212,7 +234,19 @@ void control(void *pvParameters) {
     }
   }
 
-  unq_caves_store = prefs.getBool("unq_caves_store");
+  use_alt_tuning = prefs.getUChar("use_alt_tuning", 0);
+  if (use_alt_tuning > 1) use_alt_tuning = 0;
+  alt_tuning_index = prefs.getChar("alt_tuning_idx", -1);
+  if (alt_tuning_index < -1 || alt_tuning_index > 7) alt_tuning_index = -1;
+  if (use_alt_tuning == 0 || alt_tuning_index < 0) {
+    use_alt_tuning = 0;
+    alt_tuning_index = -1;
+  }
+  dsp.setParamValue("use_alt_tuning", 0);
+  Serial.printf("use_alt_tuning = %d, alt_tuning_index = %d\n", use_alt_tuning, alt_tuning_index);
+
+  // 仅在备选调律实际生效时加载未量化备份，避免旧固件遗留的毒标志在标准律下覆盖 Cave
+  unq_caves_store = (use_alt_tuning != 0) && prefs.getBool("unq_caves_store", false);
   Serial.printf("unq_caves_store = %d\n", unq_caves_store);
   if (unq_caves_store) {
     for (int ch = 0; ch < 2; ch++) {
@@ -236,7 +270,7 @@ void control(void *pvParameters) {
         }
 
         char str_cm_f[180];
-        sprintf(str_cm_f, "ch %d cave %d unquantized frequency  =", cave, ch);
+        sprintf(str_cm_f, "ch %d cave %d unquantized frequency  =", ch, cave);
         for (int v = 0; v < 9; v++) {
           char tmp[20];
           sprintf(tmp, " %8.2f", cm_freq_stored_unq[ch][cave][v]);
@@ -256,13 +290,6 @@ void control(void *pvParameters) {
   if (Mode[1] > RATIO_MODE) Mode[1] = POLY_MODE;
   set_channel_dsp_mode(1);
   Serial.printf("right_mode = %d\n", Mode[1]);
-
-  use_alt_tuning = prefs.getUChar("use_alt_tuning", 0);
-  if (use_alt_tuning > 1) use_alt_tuning = 0;
-  dsp.setParamValue("use_alt_tuning", use_alt_tuning);
-  alt_tuning_index = prefs.getChar("alt_tuning_idx", -1);
-  if (alt_tuning_index < -1 || alt_tuning_index > 7) alt_tuning_index = -1;
-  Serial.printf("use_alt_tuning = %d, alt_tuning_index = %d\n", use_alt_tuning, alt_tuning_index);
 
   load_ratio_profile_from_preferences();
 
@@ -327,11 +354,11 @@ void control(void *pvParameters) {
   } else if (!modeButtonState[0]) {
     // left button only
     Serial.printf("Enabling/resetting alt tuning\n");
-    set_alt_tuning(get_int_from_sliders(), false);
+    set_alt_tuning(get_int_from_sliders());
   } else if (!modeButtonState[1]) {
     // right button only
     Serial.printf("Disabling alt tuning\n");
-    set_alt_tuning(-1, false);
+    set_alt_tuning(-1);
   }
 
   if ((use_alt_tuning ? alt_tuning_index : -1) != loadedTuning) tuning_preferences_dirty = true;
@@ -345,9 +372,10 @@ void control(void *pvParameters) {
   }
 
   if (modeButtonState[0] && modeButtonState[1]) {
-    // 无模式键按下：恢复 prefs 中的调律状态（按键路径已由 set_alt_tuning 处理，跳过）
-    if (use_alt_tuning != 0 && alt_tuning_index != -1) {
-      set_alt_tuning(alt_tuning_index, false);
+    // 无模式键按下：只恢复 DSP 调律比例，禁止重跑 tune_caves() 覆盖已保存的自定义 Cave
+    if (use_alt_tuning != 0 && alt_tuning_index >= 0) {
+      alt_tuning_set(alt_tuning_index);
+      dsp.setParamValue("use_alt_tuning", 1);
     }
   }
 
@@ -720,27 +748,23 @@ void control(void *pvParameters) {
       int cave = oct[ch] + 1;
 
       if (Mode[ch] == CAVE_MODE) {
-
-        if (!key[ch][4] or !key[ch][5]) {
-          int adj[2];
-          adj[ch] = -!key[ch][4] + !key[ch][5];
-
-
+        const int dir = -!key[ch][4] + !key[ch][5];
+        if (dir != 0) {
           for (int v = 0; v < 9; v++) {
-
-            int k;
-            if (v > 3) k = v + 3;
-            else k = v;
-
+            const int k = (v > 3) ? (v + 3) : v;
             if (!key[ch][k]) {
-
-              adj[ch] = adj[ch] * fscale(50, 16000, 1, 20, cm_freq[ch][cave][v], -0.85);  // 指数增长下降
-
-              cm_freq[ch][cave][v] += adj[ch];
-              cm_freq[ch][cave][v] = max(cm_freq[ch][cave][v], static_cast<float>(CAVE_LOWEST_FREQ));
-              cm_freq[ch][cave][v] = min(cm_freq[ch][cave][v], static_cast<float>(CAVE_HIGHEST_FREQ));
-              mark_cave_changed(ch, cave);
-              cm_freq_set(ch, v, cm_freq[ch][cave][v]);
+              const float prevFreq = cm_freq[ch][cave][v];
+              const float delta = dir * fscale(50, 16000, 1, 20, prevFreq, -0.85);  // 指数增长下降
+              float nextFreq = prevFreq;
+              wingie_config::canonicalizeCaveFrequency(prevFreq + delta, nextFreq);
+              if (fabsf(nextFreq - prevFreq) > 0.0001f) {
+                taskENTER_CRITICAL(&g_deviceMux);
+                cm_freq[ch][cave][v] = nextFreq;
+                cave_config_revision[ch][cave]++;
+                cave_config_dirty[ch][cave] = true;
+                taskEXIT_CRITICAL(&g_deviceMux);
+                cm_freq_set(ch, v, nextFreq);
+              }
             }
           }
         }

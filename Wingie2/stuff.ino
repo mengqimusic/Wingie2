@@ -144,22 +144,3 @@ void service_preferences_save() {
     led_flash_timer = millis();
   }
 }
-
-bool store_unq_caves_to_prefs(bool prefs_prepped) {
-  if (!prefs_prepped && !prefs.begin("settings", RW_MODE)) return false;
-
-  bool saved = save_unquantized_cave_preferences(prefs);
-  if (!prefs_prepped) {
-    if (saved && prefs.putBool("unq_caves_store", unq_caves_store)) {
-      Serial.printf("unq_caves_store is saved, value is %d\n", unq_caves_store);
-    } else {
-      saved = false;
-      for (int ch = 0; ch < 2; ch++) {
-        for (int cave = 0; cave < 3; cave++) unquantized_cave_config_dirty[ch][cave] = true;
-      }
-      Serial.println("Failed to save unq_caves_store to prefs");
-    }
-    prefs.end();
-  }
-  return saved;
-}
