@@ -416,15 +416,17 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             await waitFor(() => page.snapshot().connected, "connected");
             mock.esptoolLog.length = 0;
 
-            // 自然产线手势：点断开后同 tick 立即点刷机
+            // 自然产线手势：点断开后同 tick 立即点刷机（刷完后应自动重连）
             env.document.querySelector("#wpt-disconnect").click();
             env.document.querySelector("#wpt-flash").click();
-            await waitFor(() => !page.snapshot().busy && mock.snapshot().esptoolLog.filter((e) => e.type === "write").length === 4, "flash after immediate disconnect");
+            await waitFor(() => !page.snapshot().busy && page.snapshot().connected && mock.snapshot().esptoolLog.filter((e) => e.type === "write").length === 4, "flash and auto-reconnect after immediate disconnect", 6000);
             const statusText = env.document.querySelector("#wpt-flash-status").textContent;
             const alertText = env.document.querySelector("#wpt-alert").textContent;
             assert(statusText.includes("刷机完成"), `expected flash success, got status=${statusText}, alert=${alertText}`);
-            assert(alertText.includes("刷机完成"), `disconnect handler clobbered flash alert: ${alertText}`);
+            assert(alertText.includes("刷机完成") && alertText.includes("自动连接"), `disconnect handler clobbered flash alert: ${alertText}`);
+            assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
             assert.strictEqual(mock.snapshot().transportOpen, false);
+            await page.disconnect();
 
             // 模拟 port.close() 持续失败留下 leakedPort：flashFirmware 必须拒绝继续 requestPort 并提示刷新页面
             const realRequestPort = env.window.navigator.serial.requestPort;
@@ -451,14 +453,320 @@ class WingieProdTestHtmlTest(unittest.TestCase):
             assert.strictEqual(requestPortCalls, callsBeforeFlash, "flash called requestPort while leakedPort remained stuck");
             assert(env.document.querySelector("#wpt-alert").textContent.includes("串口未能释放"), env.document.querySelector("#wpt-alert").textContent);
 
-            // 当 leakedPort 可恢复关闭后，flashFirmware 应自动关闭并正常刷完 4 段
+            // 当 leakedPort 可恢复关闭后，flashFirmware 应自动关闭、刷完 4 段并自动重连
             rejectClose = false;
             mock.esptoolLog.length = 0;
             await page.flash();
             assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
             assert(env.document.querySelector("#wpt-flash-status").textContent.includes("刷机完成"));
+            assert.strictEqual(page.snapshot().connected, true);
+            await page.disconnect();
           } finally {
             env.cleanup();
+          }
+        """)
+
+    def test_runtime_hello_fast_retry_and_prefixed_frame_recovery(self):
+        # 产测页 hello 首包/次包丢失须以 800ms 短超时快速重发，并兼容清帧换行与开机半行日志粘连
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            mock.clearWrites();
+            mock.setDeviceVersion("v4.31");
+            mock.swallowNext("hello", 2);
+            mock.setLogPrefixNext("control running on core ");
+            const startedAt = Date.now();
+            await page.connect();
+            const elapsed = Date.now() - startedAt;
+            assert.strictEqual(page.snapshot().connected, true, "connect failed after two swallowed hellos");
+            assert.strictEqual(page.snapshot().deviceVersion, "v4.31");
+            const hellos = mock.writes.filter((req) => req.op === "hello");
+            assert.strictEqual(hellos.length, 3, `expected 3 hellos (2 swallowed + 1 ok), got ${hellos.length}`);
+            assert(mock.snapshot().flushNewlines >= 3, `expected flush newlines before hellos, got ${mock.snapshot().flushNewlines}`);
+            assert(elapsed < 4500, `800ms fast retry took too long: ${elapsed}ms`);
+            await page.disconnect();
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_flash_reuses_connected_port_and_auto_reconnects(self):
+        # 1) 已连接状态点刷机：复用原串口零额外 requestPort，刷完后直接自动连回并识别新版；
+        # 2) 未连接状态直接点刷机：弹一次 requestPort，扛过刷后短暂 open 占用与首包丢帧，自动连回；
+        # 3) 自动重连失败或未确认复位时，保留“刷机完成”状态不误报“刷机失败”。
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            // 场景 A：已连接旧版 -> 一键刷机 -> 零额外 requestPort + 自动重连并变绿
+            mock.resetRequestPortCount();
+            mock.setDeviceVersion("v4.20");
+            await page.connect();
+            assert.strictEqual(mock.snapshot().requestPortCount, 1);
+            assert(env.document.querySelector("#wpt-version-status").textContent.includes("可更新"));
+
+            mock.esptoolLog.length = 0;
+            mock.swallowNext("hello", 1);
+            await page.flash();
+            assert.strictEqual(mock.snapshot().requestPortCount, 1, "connected flash + auto-reconnect must not re-open serial picker");
+            assert.strictEqual(mock.snapshot().esptoolLog.filter((e) => e.type === "write").length, 4);
+            assert.strictEqual(page.snapshot().connected, true, "did not auto-reconnect after flash");
+            assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
+            assert(env.document.querySelector("#wpt-version-status").textContent.includes("已是最新"));
+            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert.strictEqual(env.document.querySelector("#wpt-serial-status").dataset.state, "ready");
+            await page.disconnect();
+
+            // 场景 B：未连接直接点刷机 -> 弹 1 次口 -> 扛过 1 次瞬时 open NetworkError + 1 次丢包 -> 自动连回
+            mock.resetRequestPortCount();
+            mock.setDeviceVersion("v4.10");
+            mock.setNextOpenFailures(1, "NetworkError");
+            mock.swallowNext("hello", 1);
+            await page.flash();
+            assert.strictEqual(mock.snapshot().requestPortCount, 1, "disconnected flash + auto-reconnect must prompt once");
+            assert.strictEqual(page.snapshot().connected, true);
+            assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
+            await page.disconnect();
+
+            // 场景 C：自动重连已 open 串口但 helloWhenReady 期间读流致命中断 -> 必须真正释放打开的串口且保持“刷机完成”
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            const flashWithOpenedFail = page.flash();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length >= 1, "post-flash port opened and hello sent", 5000);
+            mock.injectReadError("NetworkError", "Cable lost during post-flash hello");
+            await flashWithOpenedFail;
+            assert.strictEqual(page.snapshot().connected, false);
+            assert.strictEqual(page.snapshot().portReleased, true);
+            assert.strictEqual(mock.snapshot().opened, false, "opened port leaked after post-flash hello failure");
+            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert(env.document.querySelector("#wpt-flash-status").textContent.includes("刷机完成"));
+            assert.strictEqual(env.document.querySelector("#wpt-alert").dataset.kind, "warning");
+            assert(env.document.querySelector("#wpt-alert").textContent.includes("刷机完成，但自动连接失败"));
+
+            // 场景 D：硬件复位未确认 -> 不做自动重连，保持刷机完成并提示拔插 USB
+            mock.setFailReset(true);
+            await page.flash();
+            mock.setFailReset(false);
+            assert.strictEqual(page.snapshot().connected, false);
+            assert.strictEqual(mock.snapshot().opened, false);
+            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert.strictEqual(env.document.querySelector("#wpt-alert").dataset.kind, "warning");
+            assert(env.document.querySelector("#wpt-alert").textContent.includes("拔插 USB"));
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_p1_serial_framing_recovery_and_backoff_abort(self):
+        # P1-1 + P2-1 + P2-2:
+        # 1) 握手期遇到 ESP32 切波特率触发的 FramingError 必须重建 reader 恢复并连上；
+        # 2) <garbage<{"v":1,...} 前缀带 < 的粘连帧与残留半帧触发的首包 invalid_json 均须恢复；
+        # 3) 200ms 退避睡眠窗内发生致命读错或无异常 EOF 必须快速退出，不得空转 10 秒报 hello timeout。
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            // 1) FramingError 恢复 + 带 '<' 前缀的粘连帧 + 首包 invalid_json 重发
+            mock.clearWrites();
+            mock.setDeviceVersion("v4.31");
+            mock.swallowNext("hello", 1);
+            const connectTask = page.connect();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "first hello sent");
+            mock.injectReadError("FramingError", "74880->115200 baud transition");
+            mock.failNext("hello", "invalid_json");
+            mock.setLogPrefixNext("<noise<junk");
+            await connectTask;
+            assert.strictEqual(page.snapshot().connected, true, "did not recover after FramingError + invalid_json + < prefix");
+            assert.strictEqual(page.snapshot().deviceVersion, "v4.31");
+            assert.strictEqual(mock.writes.filter((req) => req.op === "hello").length, 3);
+            await page.disconnect();
+
+            // 2) 200ms 退避窗内收到致命 NetworkError：快速失败而非空转 10s
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            const t0 = Date.now();
+            const failTask = page.connect();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "first hello sent before backoff fault");
+            await sleep(860); // 落在 800ms 超时后的 200ms 退避窗口内
+            mock.injectReadError("NetworkError", "USB lost during backoff");
+            await failTask;
+            const elapsed = Date.now() - t0;
+            assert.strictEqual(page.snapshot().connected, false);
+            assert.strictEqual(mock.snapshot().opened, false);
+            assert(elapsed < 2500, `backoff fatal error stalled instead of failing fast: ${elapsed}ms`);
+            assert(!env.document.querySelector("#wpt-alert").textContent.includes("hello timeout"), `misreported timeout: ${env.document.querySelector("#wpt-alert").textContent}`);
+
+            // 3) 200ms 退避窗内发生无异常 readable EOF（port.readable 保持非 null）：必须跳出外层循环、零空转且快速退出
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            const t1 = Date.now();
+            const eofTask = page.connect();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "first hello sent before eof");
+            await sleep(860);
+            mock.endReadableStream();
+            await eofTask;
+            const eofElapsed = Date.now() - t1;
+            assert.strictEqual(page.snapshot().connected, false);
+            assert.strictEqual(mock.snapshot().opened, false);
+            assert(eofElapsed < 2500, `backoff EOF stalled: ${eofElapsed}ms`);
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_p1_hung_disconnect_timeout_does_not_deadlock(self):
+        # Round 2 P1-A + P2-1: 在途 disconnectPromise 挂起超 3s 时，connect() 与 flash() 均不得在 catch 重入
+        # disconnect() 死锁，必须释放 busy 并在 alert 中提示“尚未完成”（不得误导按 BOOT 键）。
+        self._run_node("""
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+            const realReq = env.window.navigator.serial.requestPort;
+            env.window.navigator.serial.requestPort = async () => {
+              const p = await realReq();
+              const origOpen = p.open.bind(p);
+              p.open = async (opts) => {
+                await origOpen(opts);
+                const origGetReader = p.readable.getReader.bind(p.readable);
+                p.readable.getReader = () => {
+                  const r = origGetReader();
+                  r.cancel = () => new Promise(() => {});
+                  return r;
+                };
+              };
+              return p;
+            };
+            await page.connect();
+            page.disconnect(); // 挂起在 reader.cancel()
+            await sleep(30);
+            await page.connect();
+            assert.strictEqual(page.snapshot().busy, false, "connect wedged busy on hung disconnect");
+            assert(env.document.querySelector("#wpt-alert").textContent.includes("尚未完成"));
+            await page.flash();
+            assert.strictEqual(page.snapshot().busy, false, "flash wedged busy on hung disconnect");
+            const flashAlert = env.document.querySelector("#wpt-alert").textContent;
+            assert(flashAlert.includes("尚未完成") && !flashAlert.includes("BOOT"), flashAlert);
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_p1_transport_lock_recovery_and_usb_disconnect_races(self):
+        # P1-2 + P1-3 + P1-4:
+        # 1) esptool Transport.disconnect 持 reader 锁等待解锁 -> releaseFlashTransport 主动 cancel 解锁并自动重连；
+        # 2) Transport.disconnect 彻底挂死 -> 有界超时后释放 state.busy、记录 leakedPort 并提示刷新，不卡死页面；
+        # 3) 刷后等待窗内真实触发 navigator.serial disconnect 事件 -> 中止重连、不泄漏端口、保持“刷机完成”；
+        # 4) 握手退避窗内拔 USB 且 close() 失败 -> 外层报错必须保留“串口未能释放”提示；
+        # 5) 断连过渡期点刷机 -> 旧 disconnect 回调不得覆盖刷机 alert。
+        self._run_node("""
+          // Part 1: transport 持 reader 锁恢复 + 刷后等待窗拔 USB + 断连过渡期点刷机 + 退避窗拔 USB 保留 leakedPort 提示
+          const env = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = env.window.__WINGIE_PROD_PAGE__;
+            const mock = env.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady");
+
+            // 1) Transport.disconnect 持 reader 锁阻塞 -> watchdog 主动 cancel 解锁并顺利自动重连
+            mock.setTransportDisconnectBehavior({holdReaderLock: true});
+            await page.flash();
+            assert.strictEqual(page.snapshot().busy, false);
+            assert.strictEqual(page.snapshot().connected, true, "failed to unlock reader and auto-reconnect");
+            assert.strictEqual(page.snapshot().deviceVersion, "v9.9.9-test");
+
+            // 2) 刷后冷却窗内收到真实 USB disconnect 事件 -> 不再重连，保持“刷机完成”+ warning
+            mock.esptoolLog.length = 0;
+            const flashAbortTask = page.flash();
+            await waitFor(() => mock.snapshot().esptoolLog.some((e) => e.type === "disconnect"), "transport disconnected");
+            mock.dispatchSerialDisconnect();
+            await flashAbortTask;
+            assert.strictEqual(page.snapshot().busy, false);
+            assert.strictEqual(page.snapshot().connected, false);
+            assert.strictEqual(mock.snapshot().opened, false);
+            assert.strictEqual(env.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert.strictEqual(env.document.querySelector("#wpt-alert").dataset.kind, "warning");
+            assert(env.document.querySelector("#wpt-alert").textContent.includes("刷机完成，但自动连接失败"));
+
+            // 3) 握手退避窗内拔 USB 且 port.close() 失败 -> 外层告警必须包含“串口未能释放”
+            const realRequestPort = env.window.navigator.serial.requestPort;
+            let rejectClose = true;
+            let origClose = null;
+            env.window.navigator.serial.requestPort = async () => {
+              const p = await realRequestPort();
+              if (!origClose) {
+                origClose = p.close.bind(p);
+                p.close = async () => {
+                  if (rejectClose) throw new Error("close stuck");
+                  return origClose();
+                };
+              }
+              return p;
+            };
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            const leakConnect = page.connect();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "hello sent before leak disconnect");
+            await sleep(840);
+            mock.dispatchSerialDisconnect();
+            await leakConnect;
+            assert.strictEqual(page.snapshot().connected, false);
+            assert(env.document.querySelector("#wpt-alert").textContent.includes("串口未能释放"), `lost leakedPort notice: ${env.document.querySelector("#wpt-alert").textContent}`);
+            rejectClose = false;
+          } finally {
+            env.cleanup();
+          }
+
+          // Part 2: Transport.disconnect 彻底挂死 -> 必须有界超时返回并释放 busy，不得永久卡死
+          const envHang = loadPageInNode({
+            htmlPath: HTML_PATH,
+            mockPath: MOCK_PATH,
+            url: "https://wingie.test/wingie_prod_test.html?scenario=current"
+          });
+          try {
+            const page = envHang.window.__WINGIE_PROD_PAGE__;
+            const mock = envHang.window.__WINGIE_PROD_MOCK__;
+            await waitFor(() => page.snapshot().packageReady, "packageReady hang");
+            mock.setTransportDisconnectBehavior({hang: true});
+            const t0 = Date.now();
+            await page.flash();
+            const elapsed = Date.now() - t0;
+            assert.strictEqual(page.snapshot().busy, false, "state.busy wedged after hanging transport.disconnect");
+            assert.strictEqual(page.snapshot().connected, false);
+            assert(elapsed < 4500, `bounded disconnect timeout exceeded: ${elapsed}ms`);
+            assert.strictEqual(envHang.document.querySelector("#wpt-flash-status").dataset.state, "pass");
+            assert(envHang.document.querySelector("#wpt-alert").textContent.includes("未能释放"), envHang.document.querySelector("#wpt-alert").textContent);
+          } finally {
+            envHang.cleanup();
           }
         """)
 

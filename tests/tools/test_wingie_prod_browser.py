@@ -305,24 +305,53 @@ class WingieProdTestBrowserTest(unittest.TestCase):
         self.evaluate(
             WAIT_JS + """
             (async () => {
+              mock.resetRequestPortCount();
+              mock.setDeviceVersion("v4.20");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
+              assert(mock.snapshot().requestPortCount === 1, "expected 1 initial requestPort");
               let confirmation = "";
               window.confirm = (message) => { confirmation = message; return true; };
               mock.clearWrites();
               mock.esptoolLog.length = 0;
+              mock.swallowNext("hello", 1);
               element("#wpt-flash").click();
-              await waitFor(() => !snapshot().busy && mock.snapshot().esptoolLog.length >= 5, "flash completion", 5000);
+              await waitFor(() => !snapshot().busy && snapshot().connected && mock.snapshot().esptoolLog.length >= 5, "flash completion and auto-reconnect", 8000);
               assert(confirmation.includes("v9.9.9-test") && confirmation.includes("保留"), "confirm message is wrong: " + confirmation);
-              assert(!snapshot().connected, "app port was not disconnected before flashing");
+              assert(mock.snapshot().requestPortCount === 1, "connected flash + auto-reconnect must reuse port without reprompting: " + mock.snapshot().requestPortCount);
               assert(mock.snapshot().esptoolLog.some((entry) => entry.type === "main"), "no ROM handshake");
               const writes = mock.snapshot().esptoolLog.filter((entry) => entry.type === "write");
               assert(writes.length === 4, "expected four image writes, got " + writes.length);
               assert(writes.every((entry) => entry.flashMode === "dio" && entry.flashFreq === "80m" && entry.flashSize === "4MB" && entry.eraseAll === false && entry.compress === true), "unsafe flash options");
               assert(writes.map((entry) => entry.address).join(",") === "4096,32768,57344,65536", "wrong flash addresses");
               assert(element("#wpt-flash-status").textContent.includes("完成"), "flash status not complete");
-              assert(element("#wpt-page-status").textContent.includes("连接 Wingie2"), "post-flash hint missing");
-              assert(element("#wpt-connect").hidden === false, "connect button should be available after flash");
+              assert(snapshot().connected, "page did not auto-reconnect after flashing");
+              assert(snapshot().deviceVersion === "v9.9.9-test", "auto-reconnected version not refreshed: " + snapshot().deviceVersion);
+              assert(element("#wpt-version-status").textContent.includes("已是最新"), "version status not updated to latest: " + element("#wpt-version-status").textContent);
+              assert(element("#wpt-disconnect").hidden === false, "disconnect button should be visible after auto-reconnect");
+              await waitFor(() => mock.writes.some((request) => request.op === "get_controls"), "post-flash polling did not resume");
+              return "PASS";
+            })()
+            """
+        )
+
+    def test_connect_recovers_from_swallowed_hello_and_prefixed_log(self):
+        self.open_scenario()
+        self.evaluate(
+            WAIT_JS + """
+            (async () => {
+              mock.clearWrites();
+              mock.setDeviceVersion("v4.31");
+              mock.swallowNext("hello", 2);
+              mock.setLogPrefixNext("AW9523 0 : Connected");
+              const startedAt = performance.now();
+              element("#wpt-connect").click();
+              await waitFor(() => snapshot().connected, "fast retry connection", 6000);
+              const elapsed = performance.now() - startedAt;
+              assert(snapshot().deviceVersion === "v4.31", "version mismatch: " + snapshot().deviceVersion);
+              const hellos = mock.writes.filter((request) => request.op === "hello");
+              assert(hellos.length === 3, "expected 3 hello attempts, got " + hellos.length);
+              assert(elapsed < 4500, "fast retry took too long: " + elapsed);
               return "PASS";
             })()
             """

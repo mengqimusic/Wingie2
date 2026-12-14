@@ -740,6 +740,154 @@ class WingieConfigHtmlTest(unittest.TestCase):
           }
         """)
 
+    def test_runtime_fast_hello_retry_and_prefixed_frame_recovery(self):
+        # 配置页同步 800ms 短超时快速重发、清帧换行与开机半行日志粘连容错
+        self._run_node("""
+          const env = loadPageInNode({htmlPath: HTML_PATH, mockPath: MOCK_PATH});
+          try {
+            const testApi = env.window.__wingieConfigTest;
+            const mock = env.window.__wingieSerialMock;
+            mock.clearWrites();
+            mock.swallowNext("hello", 2);
+            mock.setLogPrefixNext("control running on core ");
+            const startedAt = Date.now();
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => testApi.state().connected, "fast retry connect", 6000);
+            const elapsed = Date.now() - startedAt;
+            const hellos = mock.writes.filter((req) => req.op === "hello");
+            assert.strictEqual(hellos.length, 3, `expected 3 hellos (2 swallowed + 1 ok), got ${hellos.length}`);
+            assert(mock.snapshot().flushNewlines >= 3, `expected flush newlines before hellos, got ${mock.snapshot().flushNewlines}`);
+            assert(elapsed < 4500, `800ms fast retry took too long: ${elapsed}ms`);
+            testApi.stopPolling();
+            env.document.querySelector("#wg-disconnect").click();
+            await waitFor(() => !testApi.state().connected && !testApi.state().disconnecting, "disconnect");
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_p1_framing_recovery_and_handshake_disconnect_races(self):
+        # P1-1 + P1-3 + P2-1 + P2-2:
+        # 1) 握手期 FramingError 恢复 + '<' 前缀粘连帧 + 首包 invalid_json 重发；
+        # 2) 200ms 退避窗内致命读错快速失败（不空转 10 秒报 hello timeout）；
+        # 3) 握手退避窗内拔 USB：不提前解锁 Connect 按钮（防止旧 connect 拆毁新连接），且 close() 失败保留“串口未能释放”提示。
+        self._run_node("""
+          const env = loadPageInNode({htmlPath: HTML_PATH, mockPath: MOCK_PATH});
+          try {
+            const testApi = env.window.__wingieConfigTest;
+            const mock = env.window.__wingieSerialMock;
+
+            // 1) FramingError + invalid_json + '<' 前缀粘连帧
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "first hello sent");
+            mock.injectReadError("FramingError", "baud switch");
+            mock.failNext("hello", "invalid_json");
+            mock.setLogPrefixNext("<noise<junk");
+            await waitFor(() => testApi.state().connected, "connected after framing recovery", 6000);
+            assert.strictEqual(mock.writes.filter((req) => req.op === "hello").length, 3);
+            testApi.stopPolling();
+            env.document.querySelector("#wg-disconnect").click();
+            await waitFor(() => !testApi.state().connected && !testApi.state().disconnecting, "disconnect after recovery");
+
+            // 2) 200ms 退避窗内致命 NetworkError 与纯 EOF（不置空 port.readable）：均快速失败且不空转
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            const t0 = Date.now();
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "hello sent before backoff fault");
+            await sleep(860);
+            mock.injectReadError("NetworkError", "USB lost during backoff");
+            await waitFor(() => !testApi.state().connecting, "connect finished after backoff fault", 3000);
+            const elapsed = Date.now() - t0;
+            assert.strictEqual(testApi.state().connected, false);
+            assert.strictEqual(mock.snapshot().opened, false);
+            assert(elapsed < 2500, `config backoff fault stalled: ${elapsed}ms`);
+            assert(!env.document.querySelector("#wg-alert").textContent.includes("hello timeout"), env.document.querySelector("#wg-alert").textContent);
+
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            const tEof = Date.now();
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "hello sent before pure eof");
+            await sleep(860);
+            mock.endReadableStream();
+            await waitFor(() => !testApi.state().connecting, "connect finished after pure eof", 3000);
+            assert(Date.now() - tEof < 2500, "config pure EOF stalled");
+            assert.strictEqual(testApi.state().connected, false);
+            assert.strictEqual(mock.snapshot().opened, false);
+
+            // 3) 握手退避窗内触发 USB disconnect + close() 失败：disconnect 收尾时旧 connect() 仍在退避，
+            // #wg-connect 必须保持禁用（无条件断言），最终收尾后保留“串口未能释放”
+            const realRequestPort = env.window.navigator.serial.requestPort;
+            let rejectClose = true;
+            let origClose = null;
+            env.window.navigator.serial.requestPort = async () => {
+              const p = await realRequestPort();
+              if (!origClose) {
+                origClose = p.close.bind(p);
+                p.close = async () => {
+                  if (rejectClose) throw new Error("close stuck");
+                  return origClose();
+                };
+              }
+              return p;
+            };
+            mock.clearWrites();
+            mock.swallowNext("hello", 1);
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => mock.snapshot().opened && mock.writes.filter((req) => req.op === "hello").length === 1, "hello sent before usb unplug");
+            await sleep(820);
+            mock.dispatchSerialDisconnect();
+            await waitFor(() => testApi.state().disconnectPromise !== null, "disconnect started during backoff", 1000);
+            assert.strictEqual(testApi.state().connecting, true, "connect should still be in backoff");
+            assert.strictEqual(env.document.querySelector("#wg-connect").disabled, true, "#wg-connect must stay disabled during disconnect in backoff");
+            await waitFor(() => !testApi.state().connecting, "connect settled after usb unplug", 3000);
+            assert.strictEqual(env.document.querySelector("#wg-connect").disabled, false);
+            assert(env.document.querySelector("#wg-alert").textContent.includes("串口未能释放"), `lost leakedPort notice: ${env.document.querySelector("#wg-alert").textContent}`);
+            rejectClose = false;
+          } finally {
+            env.cleanup();
+          }
+        """)
+
+    def test_runtime_p1_hung_disconnect_timeout_does_not_deadlock(self):
+        # Round 2 P1-A: 在途 disconnectPromise 挂起超 3s 时，connect() 不得在 catch 重入 disconnect() 死锁
+        self._run_node("""
+          const env = loadPageInNode({htmlPath: HTML_PATH, mockPath: MOCK_PATH});
+          try {
+            const testApi = env.window.__wingieConfigTest;
+            const realReq = env.window.navigator.serial.requestPort;
+            env.window.navigator.serial.requestPort = async () => {
+              const p = await realReq();
+              const origOpen = p.open.bind(p);
+              p.open = async (opts) => {
+                await origOpen(opts);
+                const origGetReader = p.readable.getReader.bind(p.readable);
+                p.readable.getReader = () => {
+                  const r = origGetReader();
+                  r.cancel = () => new Promise(() => {});
+                  return r;
+                };
+              };
+              return p;
+            };
+            env.document.querySelector("#wg-connect").click();
+            await waitFor(() => testApi.state().connected, "connected");
+            testApi.stopPolling();
+            env.document.querySelector("#wg-disconnect").click(); // 挂起在 reader.cancel()
+            await sleep(30);
+            env.document.querySelector("#wg-connect").dispatchEvent(new env.window.Event("click"));
+            await waitFor(() => testApi.state().connecting, "connect entered", 1000);
+            await waitFor(() => !testApi.state().connecting, "connect exited after 3s timeout", 5000);
+            assert.strictEqual(env.document.querySelector("#wg-connect").disabled, false);
+            assert(env.document.querySelector("#wg-alert").textContent.includes("尚未完成"), env.document.querySelector("#wg-alert").textContent);
+          } finally {
+            env.cleanup();
+          }
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -477,6 +477,14 @@
       const ROM_HANDSHAKE_TIMEOUT_MS = 20000;
       const FLASH_WRITE_TIMEOUT_MS = 180000;
       const FETCH_TIMEOUT_MS = 30000;
+      const HELLO_ATTEMPT_TIMEOUT_MS = 800;
+      const HELLO_RETRY_DELAY_MS = 200;
+      const HELLO_TOTAL_TIMEOUT_MS = 10000;
+      const PORT_REOPEN_DELAY_MS = 100;
+      const POST_FLASH_RECONNECT_DELAY_MS = 250;
+      const POST_FLASH_OPEN_RETRIES = 3;
+      const TRANSPORT_DISCONNECT_TIMEOUT_MS = 2000;
+      const RECOVERABLE_SERIAL_ERRORS = new Set(["FramingError", "BreakError", "BufferOverrunError", "ParityError"]);
       const POLL_INTERVAL_MS = 500;
       const MIDI_PASS_THRESHOLD = 2;
       const MIDI_SEND_NOTES = [60, 64, 67, 72, 76];
@@ -540,9 +548,13 @@
       const state = {
         port: null,
         leakedPort: null,
+        activeFlashPort: null,
+        flashPortDisconnected: false,
         writer: null,
         reader: null,
         readLoop: null,
+        readLoopEnded: false,
+        readLoopError: null,
         pendingRequests: new Map(),
         nextId: 1,
         inputBuffer: "",
@@ -913,14 +925,35 @@
 
       // ---- serial JSON protocol (wingie_config pattern) ----
 
+      function extractProtocolPayload(line) {
+        // 先找最后一个标准协议帧起始标记 <{"v":1,，避免开机乱码以 < 开头或
+        // 前帧缺换行粘连新帧（<garbage<{"v":1,...}）时被 startsWith("<") 误抢。
+        const marker = line.lastIndexOf('<{"v":1,');
+        if (marker >= 0) return line.slice(marker + 1);
+        return line.startsWith("<") ? line.slice(1) : null;
+      }
+
       async function readSerialLoop() {
         const decoder = new TextDecoder();
+        state.readLoopEnded = false;
+        state.readLoopError = null;
         try {
           while (!state.disconnecting && state.port && state.port.readable) {
-            state.reader = state.port.readable.getReader();
+            let reader;
+            try {
+              reader = state.port.readable.getReader();
+              state.reader = reader;
+            } catch (error) {
+              if (state.disconnecting) break;
+              state.readLoopError = error;
+              if (state.connected) transportLost(error);
+              else rejectPendingRequests(error);
+              break;
+            }
+            let shouldContinue = false;
             try {
               while (true) {
-                const {value, done} = await state.reader.read();
+                const {value, done} = await reader.read();
                 if (done) break;
                 state.inputBuffer += decoder.decode(value, {stream: true});
                 if (state.inputBuffer.length > 16384) {
@@ -931,17 +964,39 @@
                 while (newline >= 0) {
                   const line = state.inputBuffer.slice(0, newline).trim();
                   state.inputBuffer = state.inputBuffer.slice(newline + 1);
-                  if (line.startsWith("<")) receiveResponse(line.slice(1));
+                  const payload = extractProtocolPayload(line);
+                  if (payload !== null) receiveResponse(payload);
                   newline = state.inputBuffer.indexOf("\n");
                 }
               }
+            } catch (error) {
+              if (state.disconnecting) break;
+              // ESP32 上电/刷后复位阶段 ROM 74880 baud 切换 115200 baud 会触发可恢复串口帧错，
+              // 浏览器随后会重建 port.readable；清空残行并重新挂载 reader 继续读取。
+              if (error && RECOVERABLE_SERIAL_ERRORS.has(error.name)) {
+                state.inputBuffer = "";
+                shouldContinue = true;
+              } else {
+                state.readLoopError = error;
+                if (state.connected) transportLost(error);
+                else rejectPendingRequests(error);
+                break;
+              }
             } finally {
-              state.reader.releaseLock();
-              state.reader = null;
+              try { reader.releaseLock(); } catch (_) {}
+              if (state.reader === reader) state.reader = null;
             }
+            if (!shouldContinue) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 20));
           }
-        } catch (error) {
-          if (state.connected && !state.disconnecting) transportLost(error);
+        } finally {
+          state.readLoopEnded = true;
+          if (!state.disconnecting && !state.readLoopError) {
+            const eofError = new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+            state.readLoopError = eofError;
+            if (state.connected) transportLost(eofError);
+            else rejectPendingRequests(eofError);
+          }
         }
       }
 
@@ -995,29 +1050,126 @@
         state.pendingRequests.clear();
       }
 
-      async function helloWhenReady(timeout = 5000) {
+      async function helloWhenReady(timeout = HELLO_TOTAL_TIMEOUT_MS, isAborted = null) {
         const deadline = Date.now() + timeout;
         while (true) {
+          if (isAborted && isAborted()) {
+            throw new Error(languageText("USB 已断开。", "USB disconnected."));
+          }
+          if (state.readLoopError) throw state.readLoopError;
+          if (state.readLoopEnded) {
+            throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+          }
+          if (state.disconnecting || !state.writer) {
+            throw new Error(languageText("设备已断开。", "Device disconnected."));
+          }
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw new Error("hello timeout");
           try {
-            return await request("hello");
+            // 先发换行清掉固件侧可能因插拔或切波特率毛刺卡住的半帧
+            await sendLine("\n");
+            return await request("hello", {}, Math.min(HELLO_ATTEMPT_TIMEOUT_MS, remaining));
           } catch (error) {
+            if (isAborted && isAborted()) {
+              throw new Error(languageText("USB 已断开。", "USB disconnected."));
+            }
+            if (state.readLoopError) throw state.readLoopError;
+            if (state.readLoopEnded) {
+              throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+            }
             const code = error.payload && error.payload.error && error.payload.error.code;
-            if (code !== "busy" || Date.now() >= deadline) throw error;
-            await new Promise((resolve) => window.setTimeout(resolve, 100));
+            // 上电/复位后启动期（实测约 2.7s，全新空 NVS 首次写入更长）内发出的 hello
+            // 会落在串口驱动就绪前而丢失，无任何应答；清帧换行若冲出前次残留的同 id 半帧
+            // 或线路切波特率畸变也会回 invalid_json（下一次重发 id 已递增）。均按短超时重发。
+            const timedOut = / timeout$/.test(error.message);
+            const retryable = code === "busy" || code === "invalid_json" || timedOut;
+            if (!retryable || state.disconnecting || !state.writer || Date.now() + HELLO_RETRY_DELAY_MS >= deadline) {
+              throw error;
+            }
+            setStatus(elements.serialStatus, "working", languageText("Wingie2 正在启动…", "Wingie2 is starting…"));
+            await new Promise((resolve) => window.setTimeout(resolve, HELLO_RETRY_DELAY_MS));
           }
         }
       }
 
+      function isTransientOpenError(error) {
+        const name = error && error.name ? error.name : "";
+        const message = String(error && error.message ? error.message : error).toLowerCase();
+        return name === "NetworkError" || name === "InvalidStateError" ||
+          message.includes("already open") || message.includes("busy") || message.includes("failed to open");
+      }
+
+      async function openPortWithRetry(port, retries = 0, isAborted = null) {
+        for (let attempt = 0; attempt <= retries; attempt += 1) {
+          if (isAborted && isAborted()) {
+            throw new Error(languageText("USB 已断开。", "USB disconnected."));
+          }
+          try {
+            await port.open({baudRate: 115200});
+            return;
+          } catch (error) {
+            if (attempt >= retries || !isTransientOpenError(error)) throw error;
+            await new Promise((resolve) => window.setTimeout(resolve, POST_FLASH_RECONNECT_DELAY_MS));
+          }
+        }
+      }
+
+      async function openAndHandshake(port, {openRetries = 0, isAborted = null} = {}) {
+        state.disconnecting = false;
+        state.inputBuffer = "";
+        state.readLoopEnded = false;
+        state.readLoopError = null;
+        await openPortWithRetry(port, openRetries, isAborted);
+        state.port = port;
+        if (isAborted && isAborted()) {
+          throw new Error(languageText("USB 已断开。", "USB disconnected."));
+        }
+        state.writer = state.port.writable.getWriter();
+        state.readLoop = readSerialLoop();
+        const hello = await helloWhenReady(HELLO_TOTAL_TIMEOUT_MS, isAborted);
+        if (hello.device !== "Wingie2") {
+          throw new Error(languageText("所选设备不是 Wingie2。", "The selected device is not a Wingie2."));
+        }
+        state.deviceVersion = typeof hello.firmware === "string" && hello.firmware ? hello.firmware : null;
+        state.protocolSupported = true;
+        state.connected = true;
+        elements.deviceVersion.textContent = state.deviceVersion || languageText("未知（固件过旧）", "Unknown (old firmware)");
+        refreshVersionStatus();
+        startPolling();
+        setStatus(elements.serialStatus, "ready", languageText("Wingie2 已连接", "Connected"));
+        return hello;
+      }
+
+      function connectFailureAlert(error, released) {
+        const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
+        const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
+        if (error && /^hello /.test(error.message) && / timeout$/.test(error.message)) {
+          return copy(
+            `连接失败：Wingie2 没有响应（hello timeout）。设备可能运行不支持产测的旧固件，请直接点击“一键刷入最新固件”，或检查串口与开机状态。${suffixZh}`,
+            `Connection failed: Wingie2 did not respond (hello timeout). The device may be running older firmware without test support — click “Install latest firmware” directly, or check the serial port and power.${suffixEn}`
+          );
+        }
+        return copy(`连接失败：${error.message}${suffixZh}`, `Connection failed: ${error.message}${suffixEn}`);
+      }
+
       async function closePortQuietly(port) {
+        if (!port) return true;
+        if (!port.readable && !port.writable) return true;
+        if ((port.readable && port.readable.locked) || (port.writable && port.writable.locked)) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+          if ((port.readable && port.readable.locked) || (port.writable && port.writable.locked)) {
+            return false;
+          }
+        }
         try {
-          await port.close();
+          await withTimeout(port.close(), 1000, "port.close timeout");
           return true;
         } catch {
         }
         await new Promise((resolve) => window.setTimeout(resolve, 100));
         if (!port.readable && !port.writable) return true;
         try {
-          await port.close();
+          await withTimeout(port.close(), 1000, "port.close timeout");
           return true;
         } catch {
           return !port.readable && !port.writable;
@@ -1060,31 +1212,22 @@
               state.disconnectPromise,
               new Promise((resolve) => window.setTimeout(resolve, 3000))
             ]);
+            if (state.disconnectPromise) {
+              const pendingError = new Error(languageText("上一次断开串口尚未完成，请稍后重试或刷新页面。", "Previous serial disconnect has not finished. Retry shortly or reload this page."));
+              pendingError.disconnectPending = true;
+              throw pendingError;
+            }
           }
           if (state.leakedPort) {
             if (await closePortQuietly(state.leakedPort)) state.leakedPort = null;
           }
-          state.disconnecting = false;
-          state.port = await navigator.serial.requestPort();
-          await state.port.open({baudRate: 115200});
-          state.writer = state.port.writable.getWriter();
-          state.readLoop = readSerialLoop();
-          const hello = await helloWhenReady();
-          if (hello.device !== "Wingie2") throw new Error(languageText("所选设备不是 Wingie2。", "The selected device is not a Wingie2."));
-          state.deviceVersion = typeof hello.firmware === "string" && hello.firmware ? hello.firmware : null;
-          state.protocolSupported = true;
-          state.connected = true;
-          elements.deviceVersion.textContent = state.deviceVersion || languageText("未知（固件过旧）", "Unknown (old firmware)");
-          refreshVersionStatus();
-          startPolling();
-          setStatus(elements.serialStatus, "ready", languageText("Wingie2 已连接", "Connected"));
+          const selectedPort = await navigator.serial.requestPort();
+          await openAndHandshake(selectedPort);
           showAlert(copy("已连接；设备每 500ms 上报控件计数与 MIDI 统计。", "Connected; the device reports control counts and MIDI stats every 500 ms."), "success");
         } catch (error) {
-          const released = await disconnect(false);
+          const released = error && error.disconnectPending ? false : await disconnect(false);
           setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
-          const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
-          const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
-          showAlert(copy(`连接失败：${error.message}${suffixZh}`, `Connection failed: ${error.message}${suffixEn}`), "error");
+          showAlert(connectFailureAlert(error, released), "error");
         } finally {
           state.busy = false;
           renderControls();
@@ -1093,8 +1236,12 @@
 
       function transportLost(error) {
         if (state.disconnecting) return;
-        disconnect(false).finally(() => {
-          showAlert(copy(`连接已断开：${error.message}`, `Connection lost: ${error.message}`), "error");
+        const wasBusy = state.busy;
+        disconnect(false).then((released) => {
+          if (wasBusy || state.busy) return;
+          const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
+          const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
+          showAlert(copy(`连接已断开：${error.message}${suffixZh}`, `Connection lost: ${error.message}${suffixEn}`), "error");
           setStatus(elements.serialStatus, "error", languageText("已断开", "Disconnected"));
         });
       }
@@ -1133,23 +1280,27 @@
             }
           }
           state.port = null;
+          state.readLoop = null;
+          state.readLoopEnded = false;
+          state.readLoopError = null;
           state.disconnecting = false;
           state.inputBuffer = "";
           resetDeviceTestState();
           setStatus(elements.serialStatus, "idle", languageText("未连接", "Not connected"));
+          const allReleased = released && !state.leakedPort;
           if (announce) {
             showAlert(
-              released
+              allReleased
                 ? copy("已断开。", "Disconnected.")
                 : copy("已断开，但串口未能释放；请关闭或刷新本页后再重试。", "Disconnected, but the serial port could not be released; close or reload this page before retrying."),
-              released ? "info" : "warning"
+              allReleased ? "info" : "warning"
             );
           }
           renderControls();
-          return released;
+          return allReleased;
         } finally {
           state.disconnectPromise = null;
-          finishDisconnect(released);
+          finishDisconnect(released && !state.leakedPort);
         }
       }
 
@@ -1625,6 +1776,9 @@
         const lower = message.toLowerCase();
         if (name === "NotFoundError") return copy("没有选择串口。请重新连接并选择 Wingie2。", "No serial port was selected. Reconnect and choose Wingie2.");
         if (name === "SecurityError" || lower.includes("secure context")) return copy("浏览器阻止了串口访问。请用桌面版 Chrome 或 Edge 通过 HTTPS 打开此页面。", "Serial access was blocked. Open this page over HTTPS in desktop Chrome or Edge.");
+        if ((error && error.disconnectPending) || message.includes("尚未完成") || lower.includes("has not finished")) {
+          return copy("上一次断开串口尚未完成，请稍后重试或刷新页面。", "Previous serial disconnect has not finished. Retry shortly or reload this page.");
+        }
         if (message.includes("串口未能释放") || lower.includes("could not be released")) {
           return copy("串口未能释放，当前标签页可能仍占用 Wingie2。请关闭或刷新本页后再重试。", "The serial port could not be released and this tab may still hold Wingie2. Close or reload this page before retrying.");
         }
@@ -1638,6 +1792,89 @@
           return copy("错误芯片：所选串口不是 Wingie2。请选择正确设备。", "Wrong device: the selected port is not a Wingie2. Choose the correct device.");
         }
         return copy("无法进入安装模式。请关闭占用串口的软件，拔插 USB 后重试；仍失败时，可按住设备 BOOT 键再点击连接。", "Could not enter installation mode. Close software using the port, reconnect USB, and try again. If it still fails, hold BOOT while connecting.");
+      }
+
+      // esptool-js 0.6.0 的 Transport.disconnect() 仅检查一次 locked 即进入无上限
+      // waitForUnlock(400)；刷后复位阶段 ESP32 74880/115200 启动日志会导致 readLoop 反复
+      // FramingError 重建 reader，错过单次 cancel() 将永久卡死。这里先主动取消活跃 reader，
+      // 并在有界超时内持续辅助取消，保证绝不挂死 state.busy 或留下孤儿 close()。
+      async function cancelTransportReader(transport, port, maxWaitMs = 500) {
+        if (!transport || !port) return;
+        const deadline = Date.now() + maxWaitMs;
+        let cancelledAny = false;
+        while (Date.now() < deadline) {
+          const reader = transport.reader;
+          if (reader && typeof reader.cancel === "function") {
+            cancelledAny = true;
+            try {
+              await withTimeout(reader.cancel(), Math.max(50, deadline - Date.now()), "reader.cancel timeout");
+            } catch (_) {}
+          }
+          if (!(port.readable && port.readable.locked)) {
+            if (!cancelledAny) return;
+            await new Promise((resolve) => window.setTimeout(resolve, 30));
+            if (!(port.readable && port.readable.locked)) return;
+          } else {
+            await new Promise((resolve) => window.setTimeout(resolve, 40));
+          }
+        }
+      }
+
+      async function releaseFlashTransport(transport, port) {
+        if (!transport) return !port || (!port.readable && !port.writable);
+        await cancelTransportReader(transport, port, 500);
+        let disconnectSettled = false;
+        let disconnectFailed = false;
+        let watchdog = null;
+        try {
+          if (typeof transport.disconnect === "function") {
+            watchdog = window.setInterval(() => {
+              if (!port || !(port.readable && port.readable.locked)) return;
+              const reader = transport.reader;
+              if (reader && typeof reader.cancel === "function") {
+                reader.cancel().catch(() => undefined);
+              }
+            }, 80);
+            const disconnectTask = Promise.resolve()
+              .then(() => transport.disconnect())
+              .finally(() => { disconnectSettled = true; });
+            disconnectTask.catch(() => undefined);
+            try {
+              await withTimeout(disconnectTask, TRANSPORT_DISCONNECT_TIMEOUT_MS, "刷机串口释放超时");
+            } catch (error) {
+              disconnectFailed = true;
+              appendLog(`刷机串口释放异常：${error.message || error}`);
+            } finally {
+              if (watchdog !== null) {
+                window.clearInterval(watchdog);
+                watchdog = null;
+              }
+            }
+          } else {
+            disconnectSettled = true;
+          }
+          // 若 transport.disconnect() 超时未 settle，其后台 waitForUnlock(400) 仍可能稍后调用 close()；
+          // 此时主动再清一次 reader 并尝试关闭，若仍未 settle 则按泄漏处理，绝不立即 reopen 被孤儿误杀。
+          if (!disconnectSettled) {
+            await cancelTransportReader(transport, port, 400);
+            if (port && (port.readable || port.writable) && !(port.readable && port.readable.locked)) {
+              await closePortQuietly(port);
+            }
+            if (port) state.leakedPort = port;
+            return false;
+          }
+          if (port && (disconnectFailed || port.readable || port.writable)) {
+            await cancelTransportReader(transport, port, 400);
+            const closed = await closePortQuietly(port);
+            if (!closed) {
+              state.leakedPort = port;
+              return false;
+            }
+          }
+          return true;
+        } finally {
+          if (watchdog !== null) window.clearInterval(watchdog);
+        }
       }
 
       async function flashFirmware() {
@@ -1664,16 +1901,29 @@
         applyLanguage();
         renderControls();
         let transport = null;
+        let selectedPort = null;
         try {
+          // 已连接状态下直接记住该已授权串口并在断开后复用，避免刷机时二次弹窗选口
+          selectedPort = state.connected && state.port ? state.port : null;
           if (state.connected) {
             appendLog("先断开配置串口，再进入刷机模式");
-            await disconnect(false);
+            const released = await disconnect(false);
+            if (!released) {
+              selectedPort = null;
+            } else {
+              await new Promise((resolve) => window.setTimeout(resolve, PORT_REOPEN_DELAY_MS));
+            }
           } else if (state.disconnectPromise) {
             appendLog("等待配置串口释放…");
             await Promise.race([
               state.disconnectPromise,
               new Promise((resolve) => window.setTimeout(resolve, 3000))
             ]);
+            if (state.disconnectPromise) {
+              const pendingError = new Error(languageText("上一次断开串口尚未完成，请稍后重试或刷新页面。", "Previous serial disconnect has not finished. Retry shortly or reload this page."));
+              pendingError.disconnectPending = true;
+              throw pendingError;
+            }
           }
           if (state.leakedPort) {
             if (await closePortQuietly(state.leakedPort)) {
@@ -1682,9 +1932,16 @@
               throw new Error(languageText("串口未能释放，请关闭或刷新本页后再重试。", "The serial port could not be released. Close or reload this page before retrying."));
             }
           }
+          // 未连接刷机时先选串口再加载 esptool 运行时，避免慢网加载耗尽浏览器瞬时用户手势激活
+          if (selectedPort) {
+            appendLog("复用已连接串口进入刷机模式");
+          } else {
+            setStatus(elements.flashStatus, "working", languageText("选择串口", "Select port"));
+            selectedPort = await navigator.serial.requestPort();
+          }
           const runtime = await loadRuntime();
-          setStatus(elements.flashStatus, "working", languageText("选择串口", "Select port"));
-          const selectedPort = await navigator.serial.requestPort();
+          state.activeFlashPort = selectedPort;
+          state.flashPortDisconnected = false;
           transport = new runtime.Transport(selectedPort, false);
           const loader = new runtime.ESPLoader({
             transport,
@@ -1730,14 +1987,74 @@
           } catch (resetError) {
             appendLog(`镜像已验证，但自动重启未确认：${resetError.message || resetError}`);
           }
+          const flashPortReleased = await releaseFlashTransport(transport, selectedPort);
+          transport = null;
+          if (!flashPortReleased) {
+            appendLog("警告：刷机串口未能释放，无法自动连接");
+          }
           setStatus(elements.flashStatus, "pass", languageText("刷机完成", "Installation complete"));
-          state.pageStatusLabel = resetCompleted
-            ? copy(`刷机完成：已写入 ${latest || ""}，请点击“连接 Wingie2”验证版本`, `Installation complete: ${latest || ""} written. Click “Connect Wingie2” to verify the version.`)
-            : copy("刷机完成：请拔插 USB，再点击“连接 Wingie2”验证版本", "Installation complete: reconnect USB, then click “Connect Wingie2” to verify the version.");
-          showAlert(resetCompleted
-            ? copy("刷机完成，Wingie2 已重启。点击“连接 Wingie2”验证新版本。", "Installation complete and Wingie2 restarted. Click “Connect Wingie2” to verify the new version.")
-            : copy("刷机完成，但未确认自动重启。请拔插 USB 后点击“连接 Wingie2”。", "Installation complete, but automatic restart was not confirmed. Reconnect USB, then click “Connect Wingie2”."),
-            resetCompleted ? "success" : "warning");
+          if (resetCompleted && flashPortReleased && !state.leakedPort) {
+            setStatus(elements.serialStatus, "working", languageText("正在自动连接…", "Reconnecting…"));
+            state.pageStatusLabel = copy("刷机完成，正在等待 Wingie2 重启并自动连接…", "Installation complete; waiting for Wingie2 to restart and reconnect…");
+            applyLanguage();
+            appendLog("等待设备重启并自动连接…");
+            await new Promise((resolve) => window.setTimeout(resolve, POST_FLASH_RECONNECT_DELAY_MS));
+            try {
+              await openAndHandshake(selectedPort, {
+                openRetries: POST_FLASH_OPEN_RETRIES,
+                isAborted: () => state.flashPortDisconnected
+              });
+              const versionTag = state.deviceVersion || latest || "";
+              appendLog(`已自动连接（固件 ${state.deviceVersion || "未知"}）`);
+              state.pageStatusLabel = copy(
+                `刷机完成并已连接（${versionTag}）`,
+                `Installation complete and connected (${versionTag})`
+              );
+              showAlert(
+                copy(
+                  `刷机完成，Wingie2 已自动连接（${versionTag}），可直接进行 MIDI 与控件测试。`,
+                  `Installation complete. Wingie2 connected (${versionTag}); ready for MIDI and control tests.`
+                ),
+                "success"
+              );
+            } catch (reconnectError) {
+              const released = await disconnect(false);
+              appendLog(`自动连接失败：${reconnectError.message || reconnectError}`);
+              setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
+              const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
+              const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
+              state.pageStatusLabel = copy(
+                `刷机完成（${latest || ""}），自动连接失败，请手动连接`,
+                `Installation complete (${latest || ""}); auto-connect failed, connect manually`
+              );
+              showAlert(
+                copy(
+                  `刷机完成，但自动连接失败（${reconnectError.message}）。请点击“连接 Wingie2”或拔插 USB 重试。${suffixZh}`,
+                  `Installation complete, but auto-connect failed (${reconnectError.message}). Click “Connect Wingie2” or reconnect USB and retry.${suffixEn}`
+                ),
+                "warning"
+              );
+            }
+          } else if (resetCompleted && (!flashPortReleased || state.leakedPort)) {
+            setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
+            state.pageStatusLabel = copy("刷机完成，但串口未能释放；请刷新本页后再连接", "Installation complete, but the serial port could not be released; reload this page before connecting");
+            showAlert(
+              copy("刷机完成，但刷机串口未能释放，无法自动连接。请关闭或刷新本页后再点击“连接 Wingie2”。", "Installation complete, but the flashing port could not be released for auto-connect. Close or reload this page before clicking “Connect Wingie2”."),
+              "warning"
+            );
+          } else {
+            const leaked = !flashPortReleased || Boolean(state.leakedPort);
+            const suffixZh = leaked ? " 另外，串口未能释放；请关闭或刷新本页后再重试。" : "";
+            const suffixEn = leaked ? " Also, the serial port could not be released; close or reload this page before retrying." : "";
+            state.pageStatusLabel = copy("刷机完成：请拔插 USB，再点击“连接 Wingie2”验证版本", "Installation complete: reconnect USB, then click “Connect Wingie2” to verify the version.");
+            showAlert(
+              copy(
+                `刷机完成，但未确认自动重启。请拔插 USB 后点击“连接 Wingie2”。${suffixZh}`,
+                `Installation complete, but automatic restart was not confirmed. Reconnect USB, then click “Connect Wingie2”.${suffixEn}`
+              ),
+              "warning"
+            );
+          }
         } catch (error) {
           appendLog(`刷机失败：${error.message || error}`);
           setStatus(elements.flashStatus, "error", languageText("刷机失败", "Installation failed"));
@@ -1748,9 +2065,11 @@
             showAlert(connectionMessage(error), "error");
           }
         } finally {
-          if (transport && typeof transport.disconnect === "function") {
-            try { await transport.disconnect(); } catch (_) {}
+          if (transport) {
+            await releaseFlashTransport(transport, selectedPort);
           }
+          state.activeFlashPort = null;
+          state.flashPortDisconnected = false;
           state.busy = false;
           renderControls();
           applyLanguage();
@@ -1832,9 +2151,20 @@
       elements.countsReset.addEventListener("click", resetCounts);
       if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
         navigator.serial.addEventListener("disconnect", event => {
+          if (state.activeFlashPort && event.target === state.activeFlashPort) {
+            state.flashPortDisconnected = true;
+          }
           if (state.port && event.target === state.port && !state.disconnecting) {
-            disconnect(false).then(() => {
-              showAlert(copy("USB 已断开。请重新插好数据线并继续。", "USB disconnected. Reconnect the cable to continue."), "warning");
+            const wasBusy = state.busy;
+            disconnect(false).then((released) => {
+              if (!wasBusy && !state.busy) {
+                showAlert(
+                  released
+                    ? copy("USB 已断开。请重新插好数据线并继续。", "USB disconnected. Reconnect the cable to continue.")
+                    : copy("USB 已断开，但串口未能释放；请关闭或刷新本页后再重试。", "USB disconnected, but the serial port could not be released; close or reload this page before retrying."),
+                  "warning"
+                );
+              }
             });
           }
         });

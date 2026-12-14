@@ -14,9 +14,18 @@
   let opened = false;
   let transportOpen = false;
   let transportDisconnects = 0;
+  let requestPortCount = 0;
+  let flushNewlines = 0;
   let inputBuffer = "";
   let responseDelay = 0;
   let failure = null;
+  let silence = null;
+  let logPrefixNext = "";
+  let openFailuresRemaining = 0;
+  let openFailureName = "NetworkError";
+  let failReset = false;
+  let disconnectBehavior = null;
+  let serialDisconnectListeners = [];
   let firmwareVersion = "dev";
   let legacyFirmware = false;
 
@@ -147,7 +156,11 @@
   }
 
   function emit(response) {
-    if (controller) controller.enqueue(encoder.encode(`<${JSON.stringify(response)}\n`));
+    if (controller) {
+      const prefix = logPrefixNext;
+      logPrefixNext = "";
+      controller.enqueue(encoder.encode(`${prefix}<${JSON.stringify(response)}\n`));
+    }
   }
 
   async function processChunk(chunk) {
@@ -156,11 +169,19 @@
     while (newline >= 0) {
       const line = inputBuffer.slice(0, newline).trim();
       inputBuffer = inputBuffer.slice(newline + 1);
-      if (line.startsWith("@")) {
+      if (line === "") {
+        flushNewlines += 1;
+      } else if (line.startsWith("@")) {
         const request = JSON.parse(line.slice(1));
         writes.push(clone(request));
         const response = responseFor(request);
         if (responseDelay) await new Promise((resolve) => window.setTimeout(resolve, responseDelay));
+        if (silence && silence.operation === request.op && silence.remaining > 0) {
+          silence.remaining -= 1;
+          if (silence.remaining <= 0) silence = null;
+          newline = inputBuffer.indexOf("\n");
+          continue;
+        }
         emit(response);
       }
       newline = inputBuffer.indexOf("\n");
@@ -171,6 +192,10 @@
     readable: null,
     writable: null,
     async open() {
+      if (openFailuresRemaining > 0) {
+        openFailuresRemaining -= 1;
+        throw new DOMException("Mock open failure", openFailureName);
+      }
       if (opened || transportOpen) throw new DOMException("Port is already open", "InvalidStateError");
       opened = true;
       this.readable = new ReadableStream({start(streamController) { controller = streamController; }});
@@ -198,12 +223,22 @@
     configurable: true,
     value: {
       async requestPort() {
+        requestPortCount += 1;
         const current = scenario();
         if (current === "no-port") throw new DOMException("No port selected", "NotFoundError");
         if (current === "port-busy") throw new DOMException("Port is already open", "NetworkError");
         return port;
       },
-      addEventListener() {}
+      addEventListener(type, listener) {
+        if (type === "disconnect" && typeof listener === "function" && !serialDisconnectListeners.includes(listener)) {
+          serialDisconnectListeners.push(listener);
+        }
+      },
+      removeEventListener(type, listener) {
+        if (type === "disconnect") {
+          serialDisconnectListeners = serialDisconnectListeners.filter((fn) => fn !== listener);
+        }
+      }
     }
   });
 
@@ -211,6 +246,9 @@
     constructor(selectedPort, tracing) {
       this.port = selectedPort;
       this.connected = false;
+      this.reader = null;
+      this._lockHeld = false;
+      this._unlockResolve = null;
     }
 
     async connect() {
@@ -222,13 +260,51 @@
     }
 
     async setDTR(value) {}
-    async setRTS(value) {}
+    async setRTS(value) {
+      if (failReset) throw new Error("Mock RTS reset failed");
+    }
 
     async disconnect() {
       transportDisconnects += 1;
+      esptoolLog.push({type: "disconnect"});
+      const behavior = disconnectBehavior;
+      disconnectBehavior = null;
+      if (behavior && behavior.holdReaderLock) {
+        this._lockHeld = true;
+        this.port.readable = {locked: true};
+        this.port.writable = {locked: false};
+        this.reader = {
+          cancel: async () => {
+            this._lockHeld = false;
+            this.port.readable = {locked: false};
+            if (this._unlockResolve) this._unlockResolve();
+          }
+        };
+        await new Promise((resolve) => {
+          this._unlockResolve = resolve;
+          if (!this._lockHeld) resolve();
+        });
+        this.port.readable = null;
+        this.port.writable = null;
+        this.reader = null;
+        transportOpen = false;
+        this.connected = false;
+        return;
+      }
+      if (behavior && behavior.hang) {
+        this.port.readable = {locked: true};
+        this.port.writable = {locked: false};
+        await new Promise(() => {});
+      }
+      if (behavior && behavior.fail) {
+        this.port.readable = {locked: false};
+        this.port.writable = {locked: false};
+        transportOpen = false;
+        this.connected = false;
+        throw new Error(behavior.message || "Mock transport disconnect failed");
+      }
       transportOpen = false;
       this.connected = false;
-      esptoolLog.push({type: "disconnect"});
     }
   }
 
@@ -272,6 +348,10 @@
       if (current === "write-fail-once" && address === 0xe000 && failures === 0) {
         failureCount.set(key, failures + 1);
         throw new Error("Serial data write failed");
+      }
+      if (address === 0x10000) {
+        firmwareVersion = "v9.9.9-test";
+        legacyFirmware = false;
       }
     }
 
@@ -343,6 +423,42 @@
       if (values.note) Object.assign(live.note, values.note);
     },
     failNext(operation, code = "mock_failure") { failure = {operation, code}; },
+    swallowNext(operation, count = 1) { silence = count > 0 ? {operation, remaining: Number(count)} : null; },
+    setLogPrefixNext(prefix) { logPrefixNext = String(prefix || ""); },
+    setNextOpenFailures(count, errorName = "NetworkError") {
+      openFailuresRemaining = Math.max(0, Number(count) || 0);
+      openFailureName = String(errorName || "NetworkError");
+    },
+    setFailReset(value) { failReset = Boolean(value); },
+    setTransportDisconnectBehavior(behavior) { disconnectBehavior = behavior || null; },
+    dispatchSerialDisconnect() {
+      const event = {type: "disconnect", target: port};
+      serialDisconnectListeners.slice().forEach((listener) => listener(event));
+    },
+    injectReadError(name = "NetworkError", message = "Mock serial read error") {
+      const recoverable = ["FramingError", "BreakError", "BufferOverrunError", "ParityError"].includes(name);
+      const err = new DOMException(message, name);
+      const oldController = controller;
+      if (recoverable && opened) {
+        // 模拟 Web Serial 规范：可恢复帧错使当前 stream error，同时浏览器立刻重建新的 port.readable
+        port.readable = new ReadableStream({start(streamController) { controller = streamController; }});
+      } else {
+        controller = null;
+        port.readable = null;
+      }
+      if (oldController) {
+        try { oldController.error(err); } catch (_) {}
+      }
+    },
+    endReadableStream() {
+      const oldController = controller;
+      controller = null;
+      // 保留 port.readable 为已关闭的流对象（不置空），贴近 WHATWG ReadableStream 纯 EOF 行为
+      if (oldController) {
+        try { oldController.close(); } catch (_) {}
+      }
+    },
+    resetRequestPortCount() { requestPortCount = 0; },
     setResponseDelay(milliseconds) { responseDelay = Math.max(0, Number(milliseconds) || 0); },
     esptoolLog,
     midiAccess: installMidiAccess(),
@@ -363,6 +479,8 @@
         opened,
         transportOpen,
         transportDisconnects,
+        requestPortCount,
+        flushNewlines,
         firmwareVersion,
         legacyFirmware,
         counts: clone(counts),

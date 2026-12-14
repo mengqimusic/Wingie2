@@ -752,6 +752,10 @@
       const ratioSlotSize = 3;
       const ratioSliderMin = 0.25;
       const ratioSliderMax = 10;
+      const helloAttemptTimeoutMs = 800;
+      const helloRetryDelayMs = 200;
+      const helloTotalTimeoutMs = 10000;
+      const recoverableSerialErrors = new Set(["FramingError", "BreakError", "BufferOverrunError", "ParityError"]);
       const encoder = new TextEncoder();
 
       const elements = {
@@ -795,6 +799,7 @@
 
       const state = {
         connected: false,
+        connecting: false,
         disconnecting: false,
         disconnectPromise: null,
         port: null,
@@ -802,6 +807,8 @@
         reader: null,
         writer: null,
         readLoop: null,
+        readLoopEnded: false,
+        readLoopError: null,
         inputBuffer: "",
         nextId: 1,
         pendingRequests: new Map(),
@@ -936,14 +943,35 @@
         return Number((spec.min + steps * spec.step).toFixed(decimalsFor(spec.step)));
       }
 
+      function extractProtocolPayload(line) {
+        // 先找最后一个标准协议帧起始标记 <{"v":1,，避免开机乱码以 < 开头或
+        // 前帧缺换行粘连新帧（<garbage<{"v":1,...}）时被 startsWith("<") 误抢。
+        const marker = line.lastIndexOf('<{"v":1,');
+        if (marker >= 0) return line.slice(marker + 1);
+        return line.startsWith("<") ? line.slice(1) : null;
+      }
+
       async function readSerialLoop() {
         const decoder = new TextDecoder();
+        state.readLoopEnded = false;
+        state.readLoopError = null;
         try {
           while (!state.disconnecting && state.port && state.port.readable) {
-            state.reader = state.port.readable.getReader();
+            let reader;
+            try {
+              reader = state.port.readable.getReader();
+              state.reader = reader;
+            } catch (error) {
+              if (state.disconnecting) break;
+              state.readLoopError = error;
+              if (state.connected) transportLost(error);
+              else rejectPendingRequests(error);
+              break;
+            }
+            let shouldContinue = false;
             try {
               while (true) {
-                const {value, done} = await state.reader.read();
+                const {value, done} = await reader.read();
                 if (done) break;
                 state.inputBuffer += decoder.decode(value, {stream: true});
                 if (state.inputBuffer.length > 16384) {
@@ -954,17 +982,39 @@
                 while (newline >= 0) {
                   const line = state.inputBuffer.slice(0, newline).trim();
                   state.inputBuffer = state.inputBuffer.slice(newline + 1);
-                  if (line.startsWith("<")) receiveResponse(line.slice(1));
+                  const payload = extractProtocolPayload(line);
+                  if (payload !== null) receiveResponse(payload);
                   newline = state.inputBuffer.indexOf("\n");
                 }
               }
+            } catch (error) {
+              if (state.disconnecting) break;
+              // ESP32 上电/复位阶段 ROM 74880 baud 切换 115200 baud 会触发可恢复串口帧错，
+              // 浏览器随后会重建 port.readable；清空残行并重新挂载 reader 继续读取。
+              if (error && recoverableSerialErrors.has(error.name)) {
+                state.inputBuffer = "";
+                shouldContinue = true;
+              } else {
+                state.readLoopError = error;
+                if (state.connected) transportLost(error);
+                else rejectPendingRequests(error);
+                break;
+              }
             } finally {
-              state.reader.releaseLock();
-              state.reader = null;
+              try { reader.releaseLock(); } catch (_) {}
+              if (state.reader === reader) state.reader = null;
             }
+            if (!shouldContinue) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 20));
           }
-        } catch (error) {
-          if (state.connected && !state.disconnecting) transportLost(error);
+        } finally {
+          state.readLoopEnded = true;
+          if (!state.disconnecting && !state.readLoopError) {
+            const eofError = new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+            state.readLoopError = eofError;
+            if (state.connected) transportLost(eofError);
+            else rejectPendingRequests(eofError);
+          }
         }
       }
 
@@ -1010,26 +1060,45 @@
         });
       }
 
-      async function helloWhenReady(timeout = 8000) {
+      async function helloWhenReady(timeout = helloTotalTimeoutMs) {
         const deadline = Date.now() + timeout;
         while (true) {
+          if (state.readLoopError) throw state.readLoopError;
+          if (state.readLoopEnded) {
+            throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+          }
+          if (state.disconnecting || !state.writer) {
+            throw new Error(languageText("设备已断开。", "Device disconnected."));
+          }
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw new Error("hello timeout");
           try {
-            return await request("hello");
+            // 先发换行清掉固件侧可能因插拔或切波特率毛刺卡住的半帧
+            await sendLine("\n");
+            return await request("hello", {}, Math.min(helloAttemptTimeoutMs, remaining));
           } catch (error) {
+            if (state.readLoopError) throw state.readLoopError;
+            if (state.readLoopEnded) {
+              throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+            }
             const code = error.payload && error.payload.error && error.payload.error.code;
             // 超时重试与 busy 重试同等必要：上电/复位后的启动期（实测约 2.7s，
-            // 其中 AC101 codec 初始化占约 1.2s）内发出的第一条 hello 落在串口
-            // 驱动就绪之前而丢失，无任何应答——超时不是放弃理由，是重发理由。
-            // 首次重发约在 3.7s，晚于固件就绪约 1s。
+            // 其中 AC101 codec 初始化占约 1.2s；全新空 NVS 首次写入更长）内发出的
+            // hello 会落在串口驱动就绪之前而丢失，无任何应答；清帧换行若冲出前次残留的
+            // 同 id 半帧或线路畸变也会回 invalid_json（下次重发 id 已递增）。
             const timedOut = / timeout$/.test(error.message);
-            if ((code !== "busy" && !timedOut) || Date.now() + 200 >= deadline) throw error;
+            if ((code !== "busy" && code !== "invalid_json" && !timedOut) || state.disconnecting || !state.writer || Date.now() + helloRetryDelayMs >= deadline) {
+              throw error;
+            }
             setConnection("connecting", copy("Wingie2 正在启动…", "Wingie2 is starting…"));
-            await new Promise((resolve) => window.setTimeout(resolve, 200));
+            await new Promise((resolve) => window.setTimeout(resolve, helloRetryDelayMs));
           }
         }
       }
 
       async function connect() {
+        if (state.connecting || state.connected || state.busy) return;
+        state.connecting = true;
         setAlert("");
         elements.connect.disabled = true;
         setConnection("connecting", copy("正在连接…", "Connecting…"));
@@ -1041,14 +1110,23 @@
               state.disconnectPromise,
               new Promise((resolve) => window.setTimeout(resolve, 3000))
             ]);
+            if (state.disconnectPromise) {
+              const pendingError = new Error(languageText("上一次断开串口尚未完成，请稍后重试或刷新页面。", "Previous serial disconnect has not finished. Retry shortly or reload this page."));
+              pendingError.disconnectPending = true;
+              throw pendingError;
+            }
           }
           state.disconnecting = false;
+          state.inputBuffer = "";
+          state.readLoopEnded = false;
+          state.readLoopError = null;
           // 上次断开时未能关闭的串口（见 releasePort）：先再试一次，避免本页继续占用。
           if (state.leakedPort) {
             if (await closePortQuietly(state.leakedPort)) state.leakedPort = null;
           }
-          state.port = await navigator.serial.requestPort();
-          await state.port.open({baudRate: 115200});
+          const selectedPort = await navigator.serial.requestPort();
+          await selectedPort.open({baudRate: 115200});
+          state.port = selectedPort;
           state.writer = state.port.writable.getWriter();
           state.readLoop = readSerialLoop();
           const hello = await helloWhenReady();
@@ -1063,10 +1141,12 @@
           setConnection("connected", copy("Wingie2 已连接", "Connected"));
           setAlert(copy("已读取设备快照。", "Device snapshot loaded."), "success");
         } catch (error) {
-          const released = await disconnect(false);
-          elements.connect.disabled = false;
+          const released = error && error.disconnectPending ? false : await disconnect(false);
           setConnection("disconnected", copy("未连接", "Disconnected"));
           setAlert(withReleaseNotice(connectFailureMessage(error), released), "error");
+        } finally {
+          state.connecting = false;
+          elements.connect.disabled = state.connected;
         }
       }
 
@@ -1112,18 +1192,41 @@
         );
       }
 
-      // 关闭串口；失败时以 readable/writable 是否仍存在判断端口是否真的还开着
+      // 关闭串口；失败或超时时以 readable/writable 是否仍存在判断端口是否真的还开着
       // （Web Serial 关闭后两者均为 null）。返回 true 表示端口已不再被本页占用。
-      async function closePortQuietly(port) {
+      async function closePortOnce(port) {
+        let timer = null;
         try {
-          await port.close();
+          await Promise.race([
+            port.close(),
+            new Promise((resolve, reject) => {
+              timer = window.setTimeout(() => reject(new Error("port.close timeout")), 1000);
+            })
+          ]);
+          return true;
+        } finally {
+          if (timer !== null) window.clearTimeout(timer);
+        }
+      }
+
+      async function closePortQuietly(port) {
+        if (!port) return true;
+        if (!port.readable && !port.writable) return true;
+        if ((port.readable && port.readable.locked) || (port.writable && port.writable.locked)) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+          if ((port.readable && port.readable.locked) || (port.writable && port.writable.locked)) {
+            return false;
+          }
+        }
+        try {
+          await closePortOnce(port);
           return true;
         } catch {
         }
         await new Promise((resolve) => window.setTimeout(resolve, 100));
         if (!port.readable && !port.writable) return true;
         try {
-          await port.close();
+          await closePortOnce(port);
           return true;
         } catch {
           return !port.readable && !port.writable;
@@ -1179,7 +1282,11 @@
             released = await closePortQuietly(state.port);
             if (!released) state.leakedPort = state.port;
           }
+          released = released && !state.leakedPort;
           state.port = null;
+          state.readLoop = null;
+          state.readLoopEnded = false;
+          state.readLoopError = null;
           state.disconnecting = false;
           state.inputBuffer = "";
           state.settings = null;
@@ -1190,8 +1297,10 @@
           state.resourceVersions.clear();
           state.writeErrors.clear();
           state.conflictRetries.clear();
-          elements.connect.disabled = false;
-          setConnection("disconnected", copy("未连接", "Disconnected"));
+          elements.connect.disabled = state.connecting;
+          if (!state.connecting) {
+            setConnection("disconnected", copy("未连接", "Disconnected"));
+          }
           renderAll();
           if (announce) setAlert(withReleaseNotice(copy("已断开。", "Disconnected."), released), released ? "info" : "warning");
           return released;
@@ -1203,9 +1312,18 @@
 
       function transportLost(error) {
         if (state.disconnecting) return;
+        const duringConnect = state.connecting;
         disconnect(false).then(
-          (released) => setAlert(withReleaseNotice(copy(`连接已断开：${formatError(error)}`, `Connection lost: ${formatError(error)}`), released), "error"),
-          () => setAlert(copy(`连接已断开：${formatError(error)}`, `Connection lost: ${formatError(error)}`), "error")
+          (released) => {
+            if (!duringConnect && !state.connecting) {
+              setAlert(withReleaseNotice(copy(`连接已断开：${formatError(error)}`, `Connection lost: ${formatError(error)}`), released), "error");
+            }
+          },
+          () => {
+            if (!duringConnect && !state.connecting) {
+              setAlert(copy(`连接已断开：${formatError(error)}`, `Connection lost: ${formatError(error)}`), "error");
+            }
+          }
         );
       }
 
@@ -2099,9 +2217,18 @@
       if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
         navigator.serial.addEventListener("disconnect", event => {
           if (state.port && event.target === state.port && !state.disconnecting) {
+            const duringConnect = state.connecting;
             disconnect(false).then(
-              (released) => setAlert(withReleaseNotice(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), released), "warning"),
-              () => setAlert(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), "warning")
+              (released) => {
+                if (!duringConnect && !state.connecting) {
+                  setAlert(withReleaseNotice(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), released), "warning");
+                }
+              },
+              () => {
+                if (!duringConnect && !state.connecting) {
+                  setAlert(copy("USB 已断开。请重新插好数据线。", "USB disconnected. Reconnect the cable."), "warning");
+                }
+              }
             );
           }
         });

@@ -19,9 +19,12 @@
   let controller = null;
   let opened = false;
   let inputBuffer = "";
+  let flushNewlines = 0;
   let responseDelay = 0;
   let failure = null;
   let silence = null;
+  let logPrefixNext = "";
+  let serialDisconnectListeners = [];
   let saveCount = 0;
   let ratioRevision = 4;
   let ratios = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7];
@@ -211,7 +214,11 @@
   }
 
   function emit(response) {
-    if (controller) controller.enqueue(encoder.encode(`<${JSON.stringify(response)}\n`));
+    if (controller) {
+      const prefix = logPrefixNext;
+      logPrefixNext = "";
+      controller.enqueue(encoder.encode(`${prefix}<${JSON.stringify(response)}\n`));
+    }
   }
 
   async function processChunk(chunk) {
@@ -220,14 +227,18 @@
     while (newline >= 0) {
       const line = inputBuffer.slice(0, newline).trim();
       inputBuffer = inputBuffer.slice(newline + 1);
-      if (line.startsWith("@")) {
+      if (line === "") {
+        flushNewlines += 1;
+      } else if (line.startsWith("@")) {
         const request = JSON.parse(line.slice(1));
         writes.push(clone(request));
         const response = responseFor(request);
         if (responseDelay) await new Promise((resolve) => window.setTimeout(resolve, responseDelay));
-        if (silence && silence.operation === request.op) {
-          silence = null;
-          return;
+        if (silence && silence.operation === request.op && silence.remaining > 0) {
+          silence.remaining -= 1;
+          if (silence.remaining <= 0) silence = null;
+          newline = inputBuffer.indexOf("\n");
+          continue;
         }
         emit(response);
       }
@@ -266,14 +277,26 @@
 
   Object.defineProperty(navigator, "serial", {
     configurable: true,
-    value: {async requestPort() { return port; }}
+    value: {
+      async requestPort() { return port; },
+      addEventListener(type, listener) {
+        if (type === "disconnect" && typeof listener === "function" && !serialDisconnectListeners.includes(listener)) {
+          serialDisconnectListeners.push(listener);
+        }
+      },
+      removeEventListener(type, listener) {
+        if (type === "disconnect") {
+          serialDisconnectListeners = serialDisconnectListeners.filter((fn) => fn !== listener);
+        }
+      }
+    }
   });
 
   window.__wingieSerialMock = {
     writes,
     clearWrites() { writes.length = 0; },
     snapshot() {
-      return {opened, settings: clone(settings), settingsDirty, status: clone(status), ratios: ratios.slice(), ratioRevision, ratioDirty, cave: clone(cave), saveCount};
+      return {opened, flushNewlines, settings: clone(settings), settingsDirty, status: clone(status), ratios: ratios.slice(), ratioRevision, ratioDirty, cave: clone(cave), saveCount};
     },
     setSettings(values) {
       if (values.source !== undefined) settings.source = String(values.source);
@@ -312,8 +335,35 @@
       ratioDirty = false;
       for (const side of ["left", "right"]) for (const bank of cave[side]) bank.dirty = false;
     },
-    // 模拟固件启动期丢帧：收到该操作后不回任何应答（一次性），页面请求将按真实超时路径走
-    swallowNext(operation) { silence = {operation}; },
+    // 模拟固件启动期丢帧：收到该操作后不回任何应答（支持连续丢多次），页面请求将按真实超时路径走
+    swallowNext(operation, count = 1) { silence = count > 0 ? {operation, remaining: Number(count)} : null; },
+    setLogPrefixNext(prefix) { logPrefixNext = String(prefix || ""); },
+    dispatchSerialDisconnect() {
+      const event = {type: "disconnect", target: port};
+      serialDisconnectListeners.slice().forEach((listener) => listener(event));
+    },
+    injectReadError(name = "NetworkError", message = "Mock serial read error") {
+      const recoverable = ["FramingError", "BreakError", "BufferOverrunError", "ParityError"].includes(name);
+      const err = new DOMException(message, name);
+      const oldController = controller;
+      if (recoverable && opened) {
+        port.readable = new ReadableStream({start(streamController) { controller = streamController; }});
+      } else {
+        controller = null;
+        port.readable = null;
+      }
+      if (oldController) {
+        try { oldController.error(err); } catch (_) {}
+      }
+    },
+    endReadableStream() {
+      const oldController = controller;
+      controller = null;
+      // 保留 port.readable 为已关闭的流对象（不置空），贴近 WHATWG ReadableStream 纯 EOF 行为
+      if (oldController) {
+        try { oldController.close(); } catch (_) {}
+      }
+    },
     setResponseDelay(milliseconds) { responseDelay = Math.max(0, Number(milliseconds) || 0); },
     setLegacyFirmware(value) { legacyFirmware = Boolean(value); },
     // 覆盖单参数 [min,max,step]（get_settings limits 与 set_param 量化同步生效），用于验证页面动态消费 limits
