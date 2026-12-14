@@ -81,6 +81,8 @@ void reset_control_activity_and_pot_baselines();
 
 // 版本号校验的跨任务 DSP 参数写入（B-13）：锁外写 DSP、遇并发更新自动重刷最新目标值。
 void set_mix_target(byte ch, float value);
+void set_mix_target_from_pot(byte ch, float value);
 void set_volume_target(byte ch, float value);
+void set_volume_target_from_pot(byte ch, float value);
 
 #endif  // WINGIE2_DEVICE_STATE_H

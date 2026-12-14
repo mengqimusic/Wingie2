@@ -53,6 +53,37 @@ void set_fader_decay(byte ch, float seconds) {
   flush_effective_decay(ch);
 }
 
+void set_fader_decay_from_pot(byte ch, float seconds) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
+  if (!realtime_value_valid[DECAY] || startup) {
+    taskEXIT_CRITICAL(&g_deviceMux);
+    return;
+  }
+  fader_decay[ch] = seconds;
+  decay_write_seq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  flush_effective_decay(ch);
+}
+
+void finish_startup_fade_in() {
+  bool flushSide[2] = {false, false};
+  taskENTER_CRITICAL(&g_deviceMux);
+  startup = false;
+  for (byte ch = 0; ch < 2; ch++) {
+    if (startupMidiDecayPending[ch]) {
+      startupMidiDecayPending[ch] = false;
+      fader_decay[ch] = startupMidiDecayValue[ch];
+      decay_write_seq[ch]++;
+      flushSide[ch] = true;
+    }
+  }
+  taskEXIT_CRITICAL(&g_deviceMux);
+  for (byte ch = 0; ch < 2; ch++) {
+    if (flushSide[ch]) flush_effective_decay(ch);
+  }
+}
+
 void set_decay_boost(byte ch, byte voice, float seconds) {
   if (ch > 1 || voice >= wingie_mpe::kVoiceCount) return;
   const float clamped = wingie_decay::clamp(seconds, 0.0f, wingie_decay::kPressureDepthPerVoiceSeconds);
@@ -290,9 +321,30 @@ void reset_mpe_performance(uint16_t channelMask) {
       decay_boost_seconds[ch][voice] = 0.0f;
       sideAffected[ch] = true;
     }
-    if (channelMask & wingie_mpe::channelBit(conventionalPitchChannel[ch])) {
-      conventionalPitchChannel[ch] = 0;
-      conventionalPitchBend[ch] = 0.0f;
+    const int sideMidiCh = (ch == 0) ? midi_ch_l : midi_ch_r;
+    const uint16_t sideConventionalMask =
+        ((sideMidiCh >= 1 && sideMidiCh <= wingie_mpe::kChannelCount)
+             ? wingie_mpe::channelBit(static_cast<uint8_t>(sideMidiCh))
+             : 0u) |
+        ((midi_ch_both >= 1 && midi_ch_both <= wingie_mpe::kChannelCount)
+             ? wingie_mpe::channelBit(static_cast<uint8_t>(midi_ch_both))
+             : 0u);
+    const bool convChannelHit = (channelMask & wingie_mpe::channelBit(conventionalPitchChannel[ch])) != 0;
+    const bool sideRoutingHit = (channelMask & sideConventionalMask) != 0;
+    bool hasResidualBoost = false;
+    if (channelMask != 0 && Mode[ch] == CAVE_MODE) {
+      for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
+        if (decay_boost_seconds[ch][voice] != 0.0f) {
+          hasResidualBoost = true;
+          break;
+        }
+      }
+    }
+    if (convChannelHit || sideRoutingHit || hasResidualBoost) {
+      if (convChannelHit) {
+        conventionalPitchChannel[ch] = 0;
+        conventionalPitchBend[ch] = 0.0f;
+      }
       for (byte voice = 0; voice < wingie_mpe::kVoiceCount; voice++) {
         decay_boost_seconds[ch][voice] = 0.0f;
       }
@@ -322,7 +374,10 @@ void reset_mpe_performance(uint16_t channelMask) {
 }
 
 void configure_mpe_zone(byte memberCount) {
-  reset_mpe_performance(mpe_state.configureZone(wingie_mpe::kLowerZone, memberCount));
+  taskENTER_CRITICAL(&g_deviceMux);
+  const uint16_t changedMask = mpe_state.configureZone(wingie_mpe::kLowerZone, memberCount);
+  taskEXIT_CRITICAL(&g_deviceMux);
+  reset_mpe_performance(changedMask);
   if (serial_config_ready) refresh_mpe_zone_pitch();
 }
 
@@ -504,11 +559,14 @@ void refresh_mpe_member_expression(byte channel) {
 }
 
 void apply_pitch_bend_range(byte channel, byte controller, byte value) {
+  taskENTER_CRITICAL(&g_deviceMux);
   wingie_mpe::PitchBendRange range = mpe_state.pitchBendRange(channel);
   if (controller == 6) range.semitones = value;
   if (controller == 38) range.cents = value;
   mpe_state.setPitchBendRange(channel, range.semitones, range.cents);
-  if (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone) {
+  const bool inLowerZone = (mpe_state.zoneForChannel(channel) == wingie_mpe::kLowerZone);
+  taskEXIT_CRITICAL(&g_deviceMux);
+  if (inLowerZone) {
     refresh_mpe_zone_pitch();
     return;
   }

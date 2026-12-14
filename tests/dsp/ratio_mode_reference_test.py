@@ -119,10 +119,26 @@ class RatioModeReferenceTest(unittest.TestCase):
         self.assertIn("wingie_decay::effective_t60", mpe)
         self.assertIn("wingie_decay::kPressureDepthPerVoiceSeconds", mpe)
         self.assertIn("wingie_decay::kPressureDepthMonoSeconds", mpe)
-        self.assertIn("set_fader_decay(0, Decay);", control)
+        self.assertIn("set_fader_decay_from_pot(0, Decay);", control)
+        self.assertIn("finish_startup_fade_in();", control)
+        self.assertIn("set_mix_target_from_pot(0, Mix);", control)
+        self.assertIn("set_volume_target_from_pot(0, Volume);", control)
+        self.assertIn("if (!realtime_value_valid[DECAY] || startup)", mpe)
+        self.assertIn("void finish_startup_fade_in()", mpe)
         self.assertIn("set_fader_decay(0, v);", midi)
         serialcfg = (REPO_ROOT / "Wingie2/serial_config.ino").read_text(encoding="utf-8")
         self.assertIn("set_fader_decay(ch, canonical);", serialcfg)
+        device_state = (REPO_ROOT / "Wingie2/device_state.ino").read_text(encoding="utf-8")
+        self.assertIn("if (!realtime_value_valid[MIX])", device_state)
+        self.assertIn("if (!realtime_value_valid[VOL])", device_state)
+        self.assertLess(
+            firmware.index("duck_env_triggered[ch] = true;"),
+            firmware.index("flush_duck_env(ch);"),
+        )
+        self.assertLess(
+            control.index("duck_env_triggered[ch] = true;"),
+            control.index("flush_duck_env(ch);"),
+        )
 
         self.assertIn("voice_expression_channel(ch, voice)", mpe)
         self.assertIn("mpe_pressure_decay_delta(voice_expression_channel(ch, voice),", mpe)

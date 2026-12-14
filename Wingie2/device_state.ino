@@ -105,13 +105,7 @@ static uint32_t mixWriteSeq[2] = {0, 0};
 static float volumeTarget[2] = {0.25f, 0.25f};
 static uint32_t volumeWriteSeq[2] = {0, 0};
 
-void set_mix_target(byte ch, float value) {
-  if (ch > 1) return;
-  taskENTER_CRITICAL(&g_deviceMux);
-  mixTarget[ch] = value;
-  mixWriteSeq[ch]++;
-  taskEXIT_CRITICAL(&g_deviceMux);
-
+static void flush_mix_target(byte ch) {
   for (;;) {
     taskENTER_CRITICAL(&g_deviceMux);
     const uint32_t seq = mixWriteSeq[ch];
@@ -127,13 +121,29 @@ void set_mix_target(byte ch, float value) {
   }
 }
 
-void set_volume_target(byte ch, float value) {
+void set_mix_target(byte ch, float value) {
   if (ch > 1) return;
   taskENTER_CRITICAL(&g_deviceMux);
-  volumeTarget[ch] = value;
-  volumeWriteSeq[ch]++;
+  mixTarget[ch] = value;
+  mixWriteSeq[ch]++;
   taskEXIT_CRITICAL(&g_deviceMux);
+  flush_mix_target(ch);
+}
 
+void set_mix_target_from_pot(byte ch, float value) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
+  if (!realtime_value_valid[MIX]) {
+    taskEXIT_CRITICAL(&g_deviceMux);
+    return;
+  }
+  mixTarget[ch] = value;
+  mixWriteSeq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  flush_mix_target(ch);
+}
+
+static void flush_volume_target(byte ch) {
   for (;;) {
     taskENTER_CRITICAL(&g_deviceMux);
     const uint32_t seq = volumeWriteSeq[ch];
@@ -147,4 +157,26 @@ void set_volume_target(byte ch, float value) {
     taskEXIT_CRITICAL(&g_deviceMux);
     if (done) break;
   }
+}
+
+void set_volume_target(byte ch, float value) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
+  volumeTarget[ch] = value;
+  volumeWriteSeq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  flush_volume_target(ch);
+}
+
+void set_volume_target_from_pot(byte ch, float value) {
+  if (ch > 1) return;
+  taskENTER_CRITICAL(&g_deviceMux);
+  if (!realtime_value_valid[VOL]) {
+    taskEXIT_CRITICAL(&g_deviceMux);
+    return;
+  }
+  volumeTarget[ch] = value;
+  volumeWriteSeq[ch]++;
+  taskEXIT_CRITICAL(&g_deviceMux);
+  flush_volume_target(ch);
 }

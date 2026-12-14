@@ -444,21 +444,7 @@ void control(void *pvParameters) {
           volume += 1;
           if (acReady) ac.SetVolumeHeadphone(volume);
         } else {
-          bool applyPendingDecay[2] = {false, false};
-          float pendingDecayValue[2] = {0.1f, 0.1f};
-          taskENTER_CRITICAL(&g_deviceMux);
-          startup = false;
-          for (int ch = 0; ch < 2; ch++) {
-            if (startupMidiDecayPending[ch]) {
-              startupMidiDecayPending[ch] = false;
-              applyPendingDecay[ch] = true;
-              pendingDecayValue[ch] = startupMidiDecayValue[ch];
-            }
-          }
-          taskEXIT_CRITICAL(&g_deviceMux);
-          for (int ch = 0; ch < 2; ch++) {
-            if (applyPendingDecay[ch]) set_fader_decay(ch, pendingDecayValue[ch]);
-          }
+          finish_startup_fade_in();
         }
       }
     }
@@ -517,21 +503,21 @@ void control(void *pvParameters) {
 
     float Mix = rawPots[0] / 4095.;
     if (applyPot[MIX]) {
-      set_mix_target(0, Mix);
-      set_mix_target(1, Mix);
+      set_mix_target_from_pot(0, Mix);
+      set_mix_target_from_pot(1, Mix);
     }
 
     float Decay = (rawPots[1] / 4095.) * 9.9 + 0.1;
     Decay = fscale(0.1, 10., 0.1, 10., Decay, -3.25);
     if (applyPot[DECAY] && !isStartup) {
-      set_fader_decay(0, Decay);
-      set_fader_decay(1, Decay);
+      set_fader_decay_from_pot(0, Decay);
+      set_fader_decay_from_pot(1, Decay);
     }
 
     float Volume = rawPots[2] / 4095.;
     if (applyPot[VOL]) {
-      set_volume_target(0, Volume);
-      set_volume_target(1, Volume);
+      set_volume_target_from_pot(0, Volume);
+      set_volume_target_from_pot(1, Volume);
     }
 
     const uint16_t aw1Bits = aw1.inputGPIO();
@@ -599,11 +585,12 @@ void control(void *pvParameters) {
         if (Mode[ch] == CAVE_MODE) {
           const int cave = oct[ch] + 1;
           const unsigned long duckAt = millis();
-          dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", 1);
           taskENTER_CRITICAL(&g_deviceMux);
           duck_env_triggered[ch] = true;
           duck_env_init_timer[ch] = duckAt;
+          duck_env_seq[ch]++;
           taskEXIT_CRITICAL(&g_deviceMux);
+          flush_duck_env(ch);
           apply_cave_bank_to_dsp(ch, cave);
         }
       }
@@ -625,11 +612,12 @@ void control(void *pvParameters) {
       if (duck_env_triggered[ch] &&
           static_cast<int32_t>(duckNow - duck_env_init_timer[ch]) > 20) {
         duck_env_triggered[ch] = false;
+        duck_env_seq[ch]++;
         clearDuck = true;
       }
       taskEXIT_CRITICAL(&g_deviceMux);
       if (clearDuck) {
-        dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", 0);
+        flush_duck_env(ch);
       }
     }
 

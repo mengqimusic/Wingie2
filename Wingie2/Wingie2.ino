@@ -538,19 +538,39 @@ void apply_current_mode_parameters(byte ch) {
   }
 }
 
+static uint32_t duck_env_seq[2] = {0, 0};
+
+void flush_duck_env(byte ch) {
+  if (ch > 1) return;
+  for (;;) {
+    taskENTER_CRITICAL(&g_deviceMux);
+    const uint32_t seq = duck_env_seq[ch];
+    const bool triggered = duck_env_triggered[ch];
+    taskEXIT_CRITICAL(&g_deviceMux);
+
+    dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", triggered ? 1 : 0);
+
+    taskENTER_CRITICAL(&g_deviceMux);
+    const bool done = (duck_env_seq[ch] == seq);
+    taskEXIT_CRITICAL(&g_deviceMux);
+    if (done) break;
+  }
+}
+
 void apply_channel_mode_change(byte ch) {
-  const unsigned long changedAt = millis();
   reset_mpe_assignments(ch);
   reset_voice_expressions(ch);
   set_channel_dsp_mode(ch);
-  dsp.setParamValue(ch ? "/Wingie/right/mode_changed" : "/Wingie/left/mode_changed", 1);
   dirty[kDirtyLeftMode + ch] = true;
+  const unsigned long changedAt = millis();
   taskENTER_CRITICAL(&g_deviceMux);
   duck_env_triggered[ch] = true;
   duck_env_init_timer[ch] = changedAt;
+  duck_env_seq[ch]++;
   ratio_led_phase[ch] = 0;
   ratio_led_timer[ch] = changedAt;
   taskEXIT_CRITICAL(&g_deviceMux);
+  flush_duck_env(ch);
   set_mode_led(ch);
   apply_current_mode_parameters(ch);
 }
