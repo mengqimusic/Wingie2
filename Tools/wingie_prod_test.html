@@ -476,6 +476,7 @@
       const BAUDRATE = 460800;
       const ROM_HANDSHAKE_TIMEOUT_MS = 20000;
       const FLASH_WRITE_TIMEOUT_MS = 180000;
+      const FETCH_TIMEOUT_MS = 30000;
       const POLL_INTERVAL_MS = 500;
       const MIDI_PASS_THRESHOLD = 2;
       const MIDI_SEND_NOTES = [60, 64, 67, 72, 76];
@@ -538,6 +539,7 @@
 
       const state = {
         port: null,
+        leakedPort: null,
         writer: null,
         reader: null,
         readLoop: null,
@@ -545,8 +547,11 @@
         nextId: 1,
         inputBuffer: "",
         disconnecting: false,
+        disconnectPromise: null,
         connected: false,
         pollTimer: null,
+        pollInFlight: false,
+        loadingPackage: false,
         deviceVersion: null,
         latestVersion: null,
         packageReady: false,
@@ -570,9 +575,10 @@
         protocolSupported: true,
         monitorActive: false,
         busy: false,
-        language: localStorage.getItem("wpt-lang") || (navigator.language && navigator.language.indexOf("zh") === 0 ? "zh" : "en"),
+        language: localStorage.getItem("wg-lang") || localStorage.getItem("wpt-lang") || (navigator.language && navigator.language.indexOf("zh") === 0 ? "zh" : "en"),
         versionStatusLabel: null,
         pageStatusLabel: null,
+        progressLabelMessage: {zh: "待机", en: "Idle"},
         alertMessage: null
       };
 
@@ -745,51 +751,113 @@
         return {part, data};
       }
 
+      async function fetchWithTimeout(url, label, consume) {
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        let timedOut = false;
+        const timer = window.setTimeout(() => {
+          timedOut = true;
+          if (controller) controller.abort();
+        }, FETCH_TIMEOUT_MS);
+        try {
+          const task = (async () => {
+            const options = {cache: "no-store"};
+            if (controller) options.signal = controller.signal;
+            const response = await fetch(url, options);
+            if (!response.ok) throw new Error(`读取 ${label} 失败（HTTP ${response.status}）`);
+            return consume(response);
+          })();
+          return await withTimeout(task, FETCH_TIMEOUT_MS + 1000, `读取 ${label} 超时（${FETCH_TIMEOUT_MS / 1000} 秒）`);
+        } catch (error) {
+          if (timedOut) throw new Error(`读取 ${label} 超时（${FETCH_TIMEOUT_MS / 1000} 秒）`);
+          throw error;
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+
       async function downloadImage(part, manifestResponseUrl) {
         const imageUrl = new URL(part.path, manifestResponseUrl);
-        const response = await fetch(imageUrl, {cache: "no-store"});
-        if (!response.ok) throw new Error(`读取 ${part.path} 失败（HTTP ${response.status}）`);
-        const data = new Uint8Array(await response.arrayBuffer());
+        const data = await fetchWithTimeout(imageUrl.href, part.path, async (response) => new Uint8Array(await response.arrayBuffer()));
         return verifyImage(part, data);
       }
 
       // ---- version comparison ----
 
-      function versionNumbers(value) {
+      function parseVersion(value) {
         if (typeof value !== "string" || !value) return null;
-        const clean = value.replace(/^v/i, "").trim();
-        if (!clean || /^[0-9]*$/.test(clean)) return null;
-        const parts = clean.split(/[^0-9]+/).filter((part) => part.length > 0).map(Number);
-        if (parts.length === 0) return null;
-        while (parts.length < 4) parts.push(0);
-        return parts;
+        const clean = value.replace(/^v/i, "").trim().replace(/\+.*$/, "");
+        if (!clean || /^[^0-9]*$/.test(clean)) return null;
+        const match = clean.match(/^([0-9]+(?:\.[0-9]+)*)(?:-([0-9A-Za-z.-]+))?$/);
+        if (!match) return null;
+        const core = match[1].split(".").map(Number);
+        if (core.length === 0 || core.some((part) => !Number.isFinite(part))) return null;
+        while (core.length < 4) core.push(0);
+        return {core, prerelease: match[2] || null};
+      }
+
+      function versionNumbers(value) {
+        const parsed = parseVersion(value);
+        return parsed ? parsed.core : null;
+      }
+
+      function comparePrerelease(left, right) {
+        if (left === right) return 0;
+        if (!left) return 1;
+        if (!right) return -1;
+        const tokenize = (text) => text.split(".").flatMap((segment) => segment.match(/[0-9]+|[^0-9]+/g) || []);
+        const a = tokenize(left);
+        const b = tokenize(right);
+        const len = Math.max(a.length, b.length);
+        for (let index = 0; index < len; index += 1) {
+          if (index >= a.length) return -1;
+          if (index >= b.length) return 1;
+          const aNum = /^[0-9]+$/.test(a[index]);
+          const bNum = /^[0-9]+$/.test(b[index]);
+          if (aNum && bNum) {
+            const diff = Number(a[index]) - Number(b[index]);
+            if (diff !== 0) return diff < 0 ? -1 : 1;
+          } else if (aNum !== bNum) {
+            return aNum ? -1 : 1;
+          } else if (a[index] !== b[index]) {
+            return a[index] < b[index] ? -1 : 1;
+          }
+        }
+        return 0;
       }
 
       function compareVersions(left, right) {
-        const a = versionNumbers(left);
-        const b = versionNumbers(right);
+        const a = parseVersion(left);
+        const b = parseVersion(right);
         if (!a && !b) return 0;
         if (!a) return -1;
         if (!b) return 1;
-        for (let index = 0; index < 4; index += 1) {
-          if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
+        const len = Math.max(a.core.length, b.core.length);
+        for (let index = 0; index < len; index += 1) {
+          const av = a.core[index] || 0;
+          const bv = b.core[index] || 0;
+          if (av !== bv) return av < bv ? -1 : 1;
         }
-        return 0;
+        return comparePrerelease(a.prerelease, b.prerelease);
       }
 
       // ---- latest firmware package ----
 
       async function loadLatestPackage() {
+        if (state.loadingPackage || state.busy) return;
+        state.loadingPackage = true;
         state.packageReady = false;
         state.images = [];
         state.latestVersion = null;
         state.pageStatusLabel = copy("正在读取最新固件包…", "Reading latest firmware…");
         applyLanguage();
+        renderControls();
         try {
-          const manifestResponse = await fetch(LATEST_MANIFEST_URL, {cache: "no-store"});
-          if (!manifestResponse.ok) throw new Error(`读取 latest/manifest.json 失败（HTTP ${manifestResponse.status}）`);
-          const manifest = validateManifest(await manifestResponse.json());
-          const manifestResponseUrl = manifestResponse.url || new URL(LATEST_MANIFEST_URL, location.href).href;
+          const loaded = await fetchWithTimeout(LATEST_MANIFEST_URL, "latest/manifest.json", async (response) => ({
+            body: await response.json(),
+            url: response.url
+          }));
+          const manifest = validateManifest(loaded.body);
+          const manifestResponseUrl = loaded.url || new URL(LATEST_MANIFEST_URL, location.href).href;
           state.images = [];
           for (let index = 0; index < manifest.parts.length; index += 1) {
             const part = manifest.parts[index];
@@ -799,16 +867,19 @@
           state.latestVersion = manifest.version;
           elements.latestVersion.textContent = state.latestVersion;
           state.packageReady = true;
+          setProgress(0, copy("待机", "Idle"));
           state.pageStatusLabel = copy(`最新固件 ${manifest.version} · SHA-256 已校验`, `Latest firmware ${manifest.version} · SHA-256 verified`);
           appendLog(`最新固件包 ${manifest.version} 的四段 SHA-256 校验通过`);
           refreshVersionStatus();
           showAlert("", "info");
         } catch (error) {
+          setProgress(0, copy("待机", "Idle"));
           state.pageStatusLabel = copy("未找到可用最新固件包（latest/ 目录）", "No latest firmware package found (latest/ directory)");
           elements.latestVersion.textContent = "—";
           showAlert(copy(`最新固件包读取失败：${error.message}`, `Failed to read latest firmware: ${error.message}`), "error");
           appendLog(`最新固件包读取失败：${error.message}`);
         } finally {
+          state.loadingPackage = false;
           applyLanguage();
           renderControls();
         }
@@ -937,11 +1008,62 @@
         }
       }
 
-      async function connect() {
-        showAlert("");
-        elements.connect.disabled = true;
-        setStatus(elements.serialStatus, "working", languageText("正在连接…", "Connecting…"));
+      async function closePortQuietly(port) {
         try {
+          await port.close();
+          return true;
+        } catch {
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 100));
+        if (!port.readable && !port.writable) return true;
+        try {
+          await port.close();
+          return true;
+        } catch {
+          return !port.readable && !port.writable;
+        }
+      }
+
+      function resetDeviceTestState() {
+        state.deviceVersion = null;
+        state.protocolSupported = true;
+        state.counts = null;
+        state.monitorActive = false;
+        elements.monitorToggle.checked = false;
+        state.midiRx = 0;
+        state.notes = {left: null, right: null};
+        state.midiTestActive = false;
+        state.midiTestBaseline = 0;
+        state.midiTestPassed = false;
+        state.midiSendActive = false;
+        state.midiSendPending = null;
+        elements.deviceVersion.textContent = "—";
+        refreshVersionStatus();
+        renderMidiLive();
+        setStatus(elements.midiSendStatus, "idle", "");
+        elements.midiSendResult.textContent = "";
+        setStatus(elements.midiStatus, "idle", "");
+        elements.midiResult.textContent = "";
+        setStatus(elements.countsStatus, "idle", "");
+        renderCounts();
+      }
+
+      async function connect() {
+        if (state.busy || state.connected) return;
+        state.busy = true;
+        showAlert("");
+        setStatus(elements.serialStatus, "working", languageText("正在连接…", "Connecting…"));
+        renderControls();
+        try {
+          if (state.disconnectPromise) {
+            await Promise.race([
+              state.disconnectPromise,
+              new Promise((resolve) => window.setTimeout(resolve, 3000))
+            ]);
+          }
+          if (state.leakedPort) {
+            if (await closePortQuietly(state.leakedPort)) state.leakedPort = null;
+          }
           state.disconnecting = false;
           state.port = await navigator.serial.requestPort();
           await state.port.open({baudRate: 115200});
@@ -958,15 +1080,19 @@
           setStatus(elements.serialStatus, "ready", languageText("Wingie2 已连接", "Connected"));
           showAlert(copy("已连接；设备每 500ms 上报控件计数与 MIDI 统计。", "Connected; the device reports control counts and MIDI stats every 500 ms."), "success");
         } catch (error) {
-          await disconnect(false);
+          const released = await disconnect(false);
           setStatus(elements.serialStatus, "error", languageText("连接失败", "Connection failed"));
-          showAlert(copy(`连接失败：${error.message}`, `Connection failed: ${error.message}`), "error");
+          const suffixZh = released ? "" : " 另外，串口未能释放；请关闭或刷新本页后再重试。";
+          const suffixEn = released ? "" : " Also, the serial port could not be released; close or reload this page before retrying.";
+          showAlert(copy(`连接失败：${error.message}${suffixZh}`, `Connection failed: ${error.message}${suffixEn}`), "error");
         } finally {
+          state.busy = false;
           renderControls();
         }
       }
 
       function transportLost(error) {
+        if (state.disconnecting) return;
         disconnect(false).finally(() => {
           showAlert(copy(`连接已断开：${error.message}`, `Connection lost: ${error.message}`), "error");
           setStatus(elements.serialStatus, "error", languageText("已断开", "Disconnected"));
@@ -974,32 +1100,57 @@
       }
 
       async function disconnect(announce = true) {
-        stopPolling();
-        state.disconnecting = true;
-        state.connected = false;
-        rejectPendingRequests(new Error(languageText("设备已断开。", "Device disconnected.")));
+        if (state.disconnectPromise) return state.disconnectPromise;
+        let finishDisconnect;
+        state.disconnectPromise = new Promise((resolve) => { finishDisconnect = resolve; });
+        let released = true;
         try {
-          if (state.reader) await state.reader.cancel();
-        } catch {
-        }
-        try {
-          if (state.readLoop) await state.readLoop;
-        } catch {
-        }
-        try {
-          if (state.writer) {
-            state.writer.releaseLock();
+          stopPolling();
+          state.disconnecting = true;
+          state.connected = false;
+          rejectPendingRequests(new Error(languageText("设备已断开。", "Device disconnected.")));
+          try {
+            if (state.reader) await state.reader.cancel();
+          } catch {
+          }
+          try {
+            if (state.readLoop) await state.readLoop;
+          } catch {
+          }
+          try {
+            if (state.writer) {
+              state.writer.releaseLock();
+              state.writer = null;
+            }
+          } catch {
             state.writer = null;
           }
-          if (state.port) await state.port.close();
-        } catch {
+          if (state.port) {
+            released = await closePortQuietly(state.port);
+            if (!released) {
+              state.leakedPort = state.port;
+              appendLog("警告：串口关闭失败，端口可能仍被当前标签页占用");
+            }
+          }
+          state.port = null;
+          state.disconnecting = false;
+          state.inputBuffer = "";
+          resetDeviceTestState();
+          setStatus(elements.serialStatus, "idle", languageText("未连接", "Not connected"));
+          if (announce) {
+            showAlert(
+              released
+                ? copy("已断开。", "Disconnected.")
+                : copy("已断开，但串口未能释放；请关闭或刷新本页后再重试。", "Disconnected, but the serial port could not be released; close or reload this page before retrying."),
+              released ? "info" : "warning"
+            );
+          }
+          renderControls();
+          return released;
+        } finally {
+          state.disconnectPromise = null;
+          finishDisconnect(released);
         }
-        state.port = null;
-        state.disconnecting = false;
-        state.inputBuffer = "";
-        setStatus(elements.serialStatus, "idle", languageText("未连接", "Not connected"));
-        if (announce) showAlert(copy("已断开。", "Disconnected."), "info");
-        renderControls();
       }
 
       // ---- polling ----
@@ -1017,6 +1168,8 @@
       }
 
       async function pollTick() {
+        if (!state.connected || state.disconnecting || state.pollInFlight) return;
+        state.pollInFlight = true;
         let response;
         try {
           response = await request("get_controls");
@@ -1028,9 +1181,14 @@
             showAlert(copy("设备固件过旧，不支持 get_controls 命令；请先刷入最新固件。", "Device firmware is too old and does not support get_controls; install the latest firmware first."), "warning");
             setStatus(elements.serialStatus, "warning", languageText("固件过旧", "Old firmware"));
             renderControls();
+          } else if (state.connected && !state.disconnecting) {
+            appendLog(`轮询 get_controls 失败：${error.message || error}`);
           }
           return;
+        } finally {
+          state.pollInFlight = false;
         }
+        if (!state.connected || state.disconnecting) return;
         state.midiRx = Number(response.midi_rx) || 0;
         state.notes = response.note || state.notes;
         state.counts = response.counts || state.counts;
@@ -1044,8 +1202,16 @@
 
       // ---- MIDI output device (Web MIDI) ----
 
+      function handleMidiStateChange() {
+        populateMidiDevices();
+      }
+
       async function loadMidiAccess() {
         try {
+          const previousAccess = state.midiAccess;
+          if (previousAccess && typeof previousAccess.removeEventListener === "function") {
+            previousAccess.removeEventListener("statechange", handleMidiStateChange);
+          }
           if (mock && mock.midiAccess) {
             state.midiAccess = mock.midiAccess;
           } else if (navigator.requestMIDIAccess) {
@@ -1055,7 +1221,7 @@
           }
           if (state.midiAccess) {
             if (typeof state.midiAccess.addEventListener === "function") {
-              state.midiAccess.addEventListener("statechange", () => populateMidiDevices());
+              state.midiAccess.addEventListener("statechange", handleMidiStateChange);
             }
             populateMidiDevices();
           }
@@ -1099,12 +1265,12 @@
       }
 
       async function sendMidiTestSequence() {
+        if (!state.connected || !state.protocolSupported || state.busy || state.midiSendActive) return;
         const output = selectedMidiOutput();
         if (!output) {
           showAlert(copy("请先加载并选择 MIDI 输出设备。", "Load and pick a MIDI output device first."), "warning");
           return;
         }
-        if (state.midiSendActive) return;
         state.midiSendActive = true;
         state.midiSendPending = {
           baseline: state.midiRx,
@@ -1118,12 +1284,15 @@
         renderControls();
         try {
           for (const pitch of MIDI_SEND_NOTES) {
+            if (!state.connected || !state.midiSendActive) break;
             output.send([0x90, pitch, 100]);
             await new Promise((resolve) => window.setTimeout(resolve, MIDI_SEND_GAP_MS));
             output.send([0x80, pitch, 0]);
             await new Promise((resolve) => window.setTimeout(resolve, MIDI_SEND_GAP_MS));
           }
-          appendLog(`已向 ${output.name || output.id} 发送 ${MIDI_SEND_NOTES.length} 个音符（${MIDI_SEND_NOTES.length * 2} 条消息），等待 Wingie2 接收计数…`);
+          if (state.connected && state.midiSendActive) {
+            appendLog(`已向 ${output.name || output.id} 发送 ${MIDI_SEND_NOTES.length} 个音符（${MIDI_SEND_NOTES.length * 2} 条消息），等待 Wingie2 接收计数…`);
+          }
         } catch (error) {
           state.midiSendActive = false;
           state.midiSendPending = null;
@@ -1218,7 +1387,12 @@
           if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === "function") {
             if (typeof navigator.mediaDevices.getUserMedia === "function") {
               try {
-                await navigator.mediaDevices.getUserMedia({audio: true});
+                const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+                if (stream && typeof stream.getTracks === "function") {
+                  stream.getTracks().forEach((track) => {
+                    if (track && typeof track.stop === "function") track.stop();
+                  });
+                }
               } catch (_) {
               }
             }
@@ -1457,7 +1631,7 @@
         if (lower.includes("driver") || lower.includes("no device") || lower.includes("device unavailable")) {
           return copy("系统没有识别 USB 串口。请更换 USB 数据线或 USB 口，并安装串口驱动。", "The USB serial port was not found. Try another data cable or USB port and install the serial driver.");
         }
-        if (lower.includes("wrong chip") || lower.includes("expected esp32")) {
+        if (lower.includes("wrong chip") || lower.includes("expected esp32") || message.includes("错误芯片")) {
           return copy("错误芯片：所选串口不是 Wingie2。请选择正确设备。", "Wrong device: the selected port is not a Wingie2. Choose the correct device.");
         }
         return copy("无法进入安装模式。请关闭占用串口的软件，拔插 USB 后重试；仍失败时，可按住设备 BOOT 键再点击连接。", "Could not enter installation mode. Close software using the port, reconnect USB, and try again. If it still fails, hold BOOT while connecting.");
@@ -1486,6 +1660,7 @@
         state.pageStatusLabel = copy("正在刷入最新固件…", "Installing latest firmware…");
         applyLanguage();
         renderControls();
+        let transport = null;
         try {
           if (state.connected) {
             appendLog("先断开配置串口，再进入刷机模式");
@@ -1494,7 +1669,7 @@
           const runtime = await loadRuntime();
           setStatus(elements.flashStatus, "working", languageText("选择串口", "Select port"));
           const selectedPort = await navigator.serial.requestPort();
-          const transport = new runtime.Transport(selectedPort, false);
+          transport = new runtime.Transport(selectedPort, false);
           const loader = new runtime.ESPLoader({
             transport,
             baudrate: BAUDRATE,
@@ -1506,7 +1681,7 @@
           const chipName = loader.chip && loader.chip.CHIP_NAME;
           if (chipName !== EXPECTED_CHIP) {
             const wrongChip = chipName || description || "未知芯片";
-            throw new Error(`错误芯片：检测到 ${wrongChip}，此固件只允许写入 ESP32。`);
+            throw new Error(`错误芯片：检测到 ${wrongChip}，此固件只允许写入 ESP32（expected ESP32）。`);
           }
           for (let index = 0; index < state.images.length; index += 1) {
             const image = state.images[index];
@@ -1539,9 +1714,6 @@
           } catch (resetError) {
             appendLog(`镜像已验证，但自动重启未确认：${resetError.message || resetError}`);
           }
-          if (transport && typeof transport.disconnect === "function") {
-            try { await transport.disconnect(); } catch (_) {}
-          }
           setStatus(elements.flashStatus, "pass", languageText("刷机完成", "Installation complete"));
           state.pageStatusLabel = resetCompleted
             ? copy(`刷机完成：已写入 ${latest || ""}，请点击“连接 Wingie2”验证版本`, `Installation complete: ${latest || ""} written. Click “Connect Wingie2” to verify the version.`)
@@ -1560,6 +1732,9 @@
             showAlert(connectionMessage(error), "error");
           }
         } finally {
+          if (transport && typeof transport.disconnect === "function") {
+            try { await transport.disconnect(); } catch (_) {}
+          }
           state.busy = false;
           renderControls();
           applyLanguage();
@@ -1573,10 +1748,10 @@
         elements.connect.hidden = state.connected;
         elements.disconnect.hidden = !state.connected;
         elements.disconnect.disabled = state.busy;
-        elements.reloadLatest.disabled = state.busy;
+        elements.reloadLatest.disabled = state.busy || state.loadingPackage;
         elements.flash.disabled = !state.packageReady || state.busy;
         elements.midiRefresh.disabled = state.busy;
-        elements.midiSend.disabled = state.busy || state.midiSendActive || state.midiOutputs.length === 0;
+        elements.midiSend.disabled = !state.connected || !state.protocolSupported || state.busy || state.midiSendActive || state.midiOutputs.length === 0;
         elements.midiStart.disabled = !state.connected || state.busy || state.midiTestActive || state.midiSendActive || !state.protocolSupported;
         elements.midiStop.hidden = !state.midiTestActive;
         elements.midiStop.disabled = state.busy;
@@ -1595,13 +1770,19 @@
 
       elements.language.addEventListener("click", () => {
         state.language = state.language === "zh" ? "en" : "zh";
-        localStorage.setItem("wpt-lang", state.language);
+        localStorage.setItem("wg-lang", state.language);
+        localStorage.removeItem("wpt-lang");
         applyLanguage();
       });
       elements.connect.addEventListener("click", connect);
       elements.disconnect.addEventListener("click", async () => {
-        await disconnect();
-        showAlert(copy("Wingie2 已断开。", "Wingie2 disconnected."), "info");
+        const released = await disconnect(false);
+        showAlert(
+          released
+            ? copy("Wingie2 已断开。", "Wingie2 disconnected.")
+            : copy("Wingie2 已断开，但串口未能释放；请关闭或刷新本页后再重试。", "Wingie2 disconnected, but the serial port could not be released; close or reload this page before retrying."),
+          released ? "info" : "warning"
+        );
       });
       elements.reloadLatest.addEventListener("click", loadLatestPackage);
       elements.flash.addEventListener("click", flashFirmware);
@@ -1614,6 +1795,10 @@
       elements.audioStop.addEventListener("click", stopArp);
       elements.audioSpeed.addEventListener("input", () => {
         elements.audioSpeedValue.textContent = elements.audioSpeed.value;
+        if (state.audioPlaying) {
+          if (state.audioTimer !== null) window.clearInterval(state.audioTimer);
+          state.audioTimer = window.setInterval(scheduleArpNote, Number(elements.audioSpeed.value) || 250);
+        }
       });
       elements.monitorToggle.addEventListener("change", () => {
         state.monitorActive = elements.monitorToggle.checked;
@@ -1629,9 +1814,10 @@
       elements.countsReset.addEventListener("click", resetCounts);
       if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
         navigator.serial.addEventListener("disconnect", event => {
-          if (state.port && event.target === state.port) {
-            showAlert(copy("USB 已断开。请重新插好数据线并继续。", "USB disconnected. Reconnect the cable to continue."), "warning");
-            disconnect(false);
+          if (state.port && event.target === state.port && !state.disconnecting) {
+            disconnect(false).then(() => {
+              showAlert(copy("USB 已断开。请重新插好数据线并继续。", "USB disconnected. Reconnect the cable to continue."), "warning");
+            });
           }
         });
       }
