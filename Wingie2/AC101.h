@@ -48,10 +48,6 @@
 #define ACK_VAL                 (i2c_ack_type_t) 0x0              /*!< I2C ack value */
 #define NACK_VAL                (i2c_ack_type_t) 0x1              /*!< I2C nack value */
 
-// PA GPIO
-#define GPIO_PA_EN          GPIO_NUM_21
-#define GPIO_SEL_PA_EN      GPIO_SEL_21
-
 // Device address
 #define AC101_ADDR			0x1A
 
@@ -302,10 +298,6 @@ public:
 	// AC101 DumpRegister
 	// prints out contents of the AC101 registers in hex
 	void DumpRegisters();
-	
-	// AC101 PA Power
-	// enables or disables the speaker outputs
-	void ac101_pa_power(bool enable);
 
 	// printBits
 	// print out any value in binary format. Used for debugging
@@ -325,8 +317,9 @@ protected:
 
 	// Read a register of the AC101
 	// reg: Register Address to be read
-	// @return: uint16_t value of register.
-	uint16_t ReadReg(uint8_t reg);
+	// out: Output pointer receiving the 16-bit register value on ESP_OK
+	// @return ESP_OK on success, error code on failure.
+	esp_err_t ReadReg(uint8_t reg, uint16_t *out);
 
 	// AC101 read register full
 	// Reads the value of the AC101 register Address

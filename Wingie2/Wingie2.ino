@@ -311,8 +311,6 @@ void setup() {
   Serial.print("setup running on core ");
   Serial.println(xPortGetCoreID());
 
-  dsp.start();
-
   xTaskCreatePinnedToCore(
     control,        /* Task function. */
     "control",      /* name of task. */

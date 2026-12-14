@@ -377,6 +377,9 @@ void control(void *pvParameters) {
   set_fader_decay(0, 0.1f);  // 最小 Startup Decay 避免开机声音过大
   set_fader_decay(1, 0.1f);
 
+  // 所有 DSP 参数与编解码器静音态就绪后再启动音频任务，避免开机热增益爆音
+  dsp.start();
+  startupMillis = millis();
   serial_config_ready = true;
 
   for (;;) {
