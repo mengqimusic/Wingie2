@@ -28,7 +28,7 @@
     }
 
     #wingie-prod-test {
-      width: min(860px, 100%);
+      width: min(880px, 100%);
       margin: 0 auto;
       padding: 18px;
       border: 2px outset #fff;
@@ -100,6 +100,14 @@
       cursor: not-allowed;
     }
 
+    #wingie-prod-test select {
+      font: inherit;
+      max-width: 240px;
+      padding: 2px 6px;
+      border: 2px inset #fff;
+      background: #fff;
+    }
+
     #wingie-prod-test .wpt-row {
       display: flex;
       align-items: center;
@@ -115,6 +123,11 @@
 
     #wingie-prod-test .wpt-package-note {
       color: #444;
+    }
+
+    #wingie-prod-test .wpt-note-text {
+      color: #444;
+      font-size: 13px;
     }
 
     #wingie-prod-test .wpt-field {
@@ -160,6 +173,7 @@
     }
 
     #wingie-prod-test .wpt-status {
+      display: inline-block;
       padding: 2px 8px;
       border: 1px solid #808080;
       background: #dcdcdc;
@@ -170,24 +184,24 @@
       background: #d8e8d0;
     }
 
-    #wingie-prod-test .wpt-status[data-state="working"] {
+    #wingie-prod-test .wpt-status[data-state="working"],
+    #wingie-prod-test .wpt-status[data-state="running"] {
       background: #e8e0c0;
     }
 
-    #wingie-prod-test .wpt-status[data-state="warning"] {
+    #wingie-prod-test .wpt-status[data-state="warning"],
+    #wingie-prod-test .wpt-status[data-state="warn"],
+    #wingie-prod-test .wpt-status[data-state="skip"] {
       background: #f0e8c8;
     }
 
-    #wingie-prod-test .wpt-status[data-state="error"] {
-      background: #f0d8d0;
+    #wingie-prod-test .wpt-status[data-state="error"],
+    #wingie-prod-test .wpt-status[data-state="fail"] {
+      background: #f0c8c0;
     }
 
     #wingie-prod-test .wpt-status[data-state="pass"] {
       background: #c8e8c0;
-    }
-
-    #wingie-prod-test .wpt-status[data-state="fail"] {
-      background: #f0c8c0;
     }
 
     #wingie-prod-test .wpt-progress {
@@ -214,23 +228,72 @@
       white-space: pre-wrap;
     }
 
-    #wingie-prod-test .wpt-midi-live {
+    #wingie-prod-test .wpt-bench-grid {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 8px 14px;
       margin: 8px 0;
-      padding: 8px;
-      border: 1px solid #a0a0a0;
-      background: #fff;
+      padding: 8px 10px;
+      border: 1px solid #b8b8b0;
+      background: #ecece6;
     }
 
-    #wingie-prod-test .wpt-note {
-      display: inline-block;
-      min-width: 64px;
-      padding: 2px 8px;
-      margin: 2px 10px 2px 0;
-      border: 1px solid #808080;
-      background: #e8e8e8;
-      font-family: "Courier New", monospace;
+    #wingie-prod-test .wpt-prompt {
+      margin: 8px 0;
+      padding: 8px 10px;
+      border: 1px solid #806800;
+      background: #f8efc0;
       font-weight: 700;
-      text-align: center;
+    }
+
+    #wingie-prod-test .wpt-auto-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 0;
+      background: #fff;
+      font-size: 14px;
+    }
+
+    #wingie-prod-test .wpt-auto-table th,
+    #wingie-prod-test .wpt-auto-table td {
+      padding: 6px 8px;
+      border: 1px solid #a0a0a0;
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    #wingie-prod-test .wpt-auto-table th {
+      background: #e4e4dc;
+      font-weight: 700;
+    }
+
+    #wingie-prod-test .wpt-auto-table tr[data-state="pass"] {
+      background: #eef8ea;
+    }
+
+    #wingie-prod-test .wpt-auto-table tr[data-state="fail"] {
+      background: #fae8e4;
+    }
+
+    #wingie-prod-test .wpt-auto-table tr[data-state="running"] {
+      background: #f8f4de;
+    }
+
+    #wingie-prod-test .wpt-auto-table .wpt-col-name {
+      width: 24%;
+      font-weight: 700;
+    }
+
+    #wingie-prod-test .wpt-auto-table .wpt-col-state {
+      width: 16%;
+      white-space: nowrap;
+    }
+
+    #wingie-prod-test .wpt-auto-table .wpt-col-detail {
+      font-family: "Courier New", monospace;
+      font-size: 13px;
+      word-break: break-word;
     }
 
     #wingie-prod-test .wpt-grid {
@@ -278,8 +341,8 @@
 <body>
   <script src="../nav.js"></script>
   <main id="wingie-prod-test">
-    <h1>Wingie2 产测</h1>
-    <p class="wpt-version" data-i18n-zh="刷机 · 连接 · MIDI 检测 · 控件计数" data-i18n-en="Flash · Connect · MIDI · Control check"></p>
+    <h1 data-i18n-zh="Wingie2 产测" data-i18n-en="Wingie2 Production Test">Wingie2 产测</h1>
+    <p class="wpt-version" data-i18n-zh="刷机 · 自动检测（MIDI · 音频 · 双麦）· 控件计数" data-i18n-en="Flash · Auto test (MIDI · Audio · Mics) · Control check"></p>
 
     <div class="wpt-header-bar">
       <button id="wpt-language" type="button">中文 / EN</button>
@@ -309,34 +372,94 @@
     </section>
 
     <section class="wpt-section">
-      <h2 data-i18n-zh="2 · MIDI 输入检测" data-i18n-en="2 · MIDI input test"></h2>
-      <p data-i18n-zh="选择电脑的 MIDI 输出设备（连接 Wingie2 TRS 输入），页面直接发送音符序列并核对 Wingie2 的接收计数；也可从外部 MIDI 源发送、页面监听。" data-i18n-en="Pick a MIDI output device (cabled to the Wingie2 TRS input); the page sends a note sequence and checks Wingie2's receive counter. An external MIDI source can also be used while the page listens."></p>
-      <div class="wpt-row">
+      <h2 data-i18n-zh="2 · 自动检测（MIDI · 音频 · 双麦）" data-i18n-en="2 · Automated test (MIDI · Audio · Mics)"></h2>
+      <p data-i18n-zh="选好一次台架设备后自动记住。点“开始自动检测”，依次完成 MIDI、静音底噪与低频、线路干声、湿声共鸣、拷机与双麦检验，测完自动恢复原参数（不写 NVS）；未连串口时也可直接离线测线路干声与拷机。" data-i18n-en="Pick your bench devices once — selections are saved automatically. Click “Start auto test” to run MIDI, idle noise &amp; LF, line dry, wet resonator, soak, and dual-mic checks, restoring live settings afterward without touching NVS. Without serial, offline mode still runs line dry and soak tests."></p>
+      <div class="wpt-bench-grid">
+        <button id="wpt-bench-refresh" type="button" data-i18n-zh="加载 / 刷新设备" data-i18n-en="Load / refresh devices"></button>
         <label class="wpt-field">
-          <span class="wpt-label" data-i18n-zh="MIDI 输出设备" data-i18n-en="MIDI output device"></span>
+          <span class="wpt-label" data-i18n-zh="MIDI 输出（接 TRS IN）" data-i18n-en="MIDI output (to TRS IN)"></span>
           <select id="wpt-midi-device">
             <option value="" data-i18n-zh="未加载" data-i18n-en="Not loaded"></option>
           </select>
         </label>
-        <button id="wpt-midi-refresh" type="button" data-i18n-zh="加载 / 刷新设备" data-i18n-en="Load / refresh devices"></button>
-        <button id="wpt-midi-send" type="button" data-i18n-zh="发送测试音符" data-i18n-en="Send test notes" disabled></button>
-        <span id="wpt-midi-send-status" class="wpt-status" data-state="idle"></span>
+        <label class="wpt-field">
+          <span class="wpt-label" data-i18n-zh="声卡输出（接 LINE IN）" data-i18n-en="Audio output (to LINE IN)"></span>
+          <select id="wpt-audio-out-device">
+            <option value="" data-i18n-zh="未加载" data-i18n-en="Not loaded"></option>
+          </select>
+        </label>
+        <label class="wpt-field">
+          <span class="wpt-label" data-i18n-zh="输出通道" data-i18n-en="Out ch"></span>
+          <select id="wpt-audio-out-pair">
+            <option value="0">1/2</option>
+          </select>
+        </label>
+        <label class="wpt-field">
+          <span class="wpt-label" data-i18n-zh="声卡输入（接耳机输出）" data-i18n-en="Audio input (from OUT)"></span>
+          <select id="wpt-audio-in-device">
+            <option value="" data-i18n-zh="未加载" data-i18n-en="Not loaded"></option>
+          </select>
+        </label>
+        <label class="wpt-field">
+          <span class="wpt-label" data-i18n-zh="输入通道" data-i18n-en="In ch"></span>
+          <select id="wpt-audio-in-pair">
+            <option value="0">1/2</option>
+          </select>
+        </label>
       </div>
-      <div id="wpt-midi-send-result" class="wpt-field"></div>
+      <p class="wpt-note-text" data-i18n-zh="2 进 2 出声卡保持 1/2 即可；多通道声卡输出可选任意通道对，输入通道数以浏览器驱动实际开放为准。测试前请暂停电脑后台音乐。" data-i18n-en="Keep 1/2 for 2-in/2-out interfaces. Multi-channel interfaces can pick any output pair; available input pairs depend on what the browser driver exposes. Pause background music before running."></p>
       <div class="wpt-row">
-        <button id="wpt-midi-start" type="button" data-i18n-zh="监听测试（外部源）" data-i18n-en="Listen test (external source)" disabled></button>
-        <button id="wpt-midi-stop" type="button" data-i18n-zh="停止测试" data-i18n-en="Stop test" hidden></button>
-        <span id="wpt-midi-status" class="wpt-status" data-state="idle"></span>
+        <button id="wpt-auto-start" type="button" class="wpt-btn-primary" data-i18n-zh="开始自动检测" data-i18n-en="Start auto test" disabled></button>
+        <button id="wpt-auto-stop" type="button" data-i18n-zh="停止" data-i18n-en="Stop" hidden></button>
+        <button id="wpt-auto-skip-source" type="button" data-i18n-zh="跳过此步" data-i18n-en="Skip step" hidden></button>
+        <label class="wpt-field">
+          <input id="wpt-auto-long-soak" type="checkbox">
+          <span data-i18n-zh="长拷机（20s，维修用）" data-i18n-en="Long soak (20s, repair)"></span>
+        </label>
+        <span id="wpt-auto-status" class="wpt-status" data-state="idle"></span>
       </div>
-      <div class="wpt-midi-live">
-        <span class="wpt-label" data-i18n-zh="已接收 MIDI 消息总数" data-i18n-en="MIDI messages received"></span>
-        <span id="wpt-midi-rx" class="wpt-value">0</span>
-        <br>
-        <span class="wpt-label" data-i18n-zh="实时音符" data-i18n-en="Live notes"></span>
-        <span id="wpt-midi-note-left" class="wpt-note" data-i18n-zh="左 —" data-i18n-en="Left —"></span>
-        <span id="wpt-midi-note-right" class="wpt-note" data-i18n-zh="右 —" data-i18n-en="Right —"></span>
-      </div>
-      <div id="wpt-midi-result" class="wpt-field"></div>
+      <div id="wpt-auto-prompt" class="wpt-prompt" hidden></div>
+      <table id="wpt-auto-table" class="wpt-auto-table">
+        <thead>
+          <tr>
+            <th class="wpt-col-name" data-i18n-zh="检测项" data-i18n-en="Check"></th>
+            <th class="wpt-col-state" data-i18n-zh="结果" data-i18n-en="Result"></th>
+            <th class="wpt-col-detail" data-i18n-zh="实测数据与排查提示" data-i18n-en="Measurements &amp; diagnostics"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-test="midi" data-state="idle">
+            <td class="wpt-col-name" data-i18n-zh="MIDI 输入" data-i18n-en="MIDI input"></td>
+            <td class="wpt-col-state"><span class="wpt-status wpt-step-status" data-state="idle"></span></td>
+            <td class="wpt-col-detail wpt-step-detail">—</td>
+          </tr>
+          <tr data-test="idle" data-state="idle">
+            <td class="wpt-col-name" data-i18n-zh="静音底噪与低频" data-i18n-en="Idle noise &amp; LF"></td>
+            <td class="wpt-col-state"><span class="wpt-status wpt-step-status" data-state="idle"></span></td>
+            <td class="wpt-col-detail wpt-step-detail">—</td>
+          </tr>
+          <tr data-test="line" data-state="idle">
+            <td class="wpt-col-name" data-i18n-zh="线路干声（平衡·隔离·失真·100Hz）" data-i18n-en="Line dry (match · iso · THD · 100Hz)"></td>
+            <td class="wpt-col-state"><span class="wpt-status wpt-step-status" data-state="idle"></span></td>
+            <td class="wpt-col-detail wpt-step-detail">—</td>
+          </tr>
+          <tr data-test="wet" data-state="idle">
+            <td class="wpt-col-name" data-i18n-zh="湿声共鸣与音高" data-i18n-en="Wet resonator &amp; pitch"></td>
+            <td class="wpt-col-state"><span class="wpt-status wpt-step-status" data-state="idle"></span></td>
+            <td class="wpt-col-detail wpt-step-detail">—</td>
+          </tr>
+          <tr data-test="soak" data-state="idle">
+            <td class="wpt-col-name" data-i18n-zh="大电平拷机" data-i18n-en="High-level soak"></td>
+            <td class="wpt-col-state"><span class="wpt-status wpt-step-status" data-state="idle"></span></td>
+            <td class="wpt-col-detail wpt-step-detail">—</td>
+          </tr>
+          <tr data-test="mic" data-state="idle">
+            <td class="wpt-col-name" data-i18n-zh="双麦克风（平衡·低频相关）" data-i18n-en="Dual mics (match · LF corr)"></td>
+            <td class="wpt-col-state"><span class="wpt-status wpt-step-status" data-state="idle"></span></td>
+            <td class="wpt-col-detail wpt-step-detail">—</td>
+          </tr>
+        </tbody>
+      </table>
     </section>
 
     <section class="wpt-section">
@@ -418,45 +541,7 @@
       </div>
     </section>
 
-    <section class="wpt-section">
-      <h2 data-i18n-zh="4 · 音频 arp 音源（声卡）" data-i18n-en="4 · Audio arp source (sound card)"></h2>
-      <p data-i18n-zh="选择声卡，循环播放琶音作为音频音源，经 LINE 输入送入 Wingie2，人工听测共鸣器响应。开始前请把 Wingie2 音源切到 LINE。" data-i18n-en="Pick a sound card; a looping arpeggio plays as an audio source into the Wingie2 LINE input to check resonator response by ear. Switch the Wingie2 source to LINE first."></p>
-      <p data-i18n-zh="浏览器输出固定为立体声（所选设备的前两通道）。多通道声卡请用驱动软件或系统音频设置把需要的通道对暴露为独立音频设备，再在此选择该设备——选设备即选通道对。" data-i18n-en="Browser output is always stereo (the first two channels of the selected device). For multi-channel sound cards, expose the needed channel pairs as separate system audio devices in the driver software or system audio settings, then pick that device here — device selection is channel selection."></p>
-      <div class="wpt-row">
-        <label class="wpt-field">
-          <span class="wpt-label" data-i18n-zh="声卡（音频输出）" data-i18n-en="Sound card (audio output)"></span>
-          <select id="wpt-audio-device">
-            <option value="" data-i18n-zh="未加载" data-i18n-en="Not loaded"></option>
-          </select>
-        </label>
-        <button id="wpt-audio-refresh" type="button" data-i18n-zh="加载 / 刷新声卡" data-i18n-en="Load / refresh sound cards"></button>
-        <button id="wpt-audio-start" type="button" data-i18n-zh="开始播放" data-i18n-en="Start arp" disabled></button>
-        <button id="wpt-audio-stop" type="button" data-i18n-zh="停止播放" data-i18n-en="Stop arp" hidden></button>
-        <span id="wpt-audio-status" class="wpt-status" data-state="idle"></span>
-      </div>
-      <div class="wpt-row">
-        <label class="wpt-field">
-          <span class="wpt-label" data-i18n-zh="音量" data-i18n-en="Volume"></span>
-          <input id="wpt-audio-volume" type="range" min="0" max="100" value="60">
-        </label>
-        <label class="wpt-field">
-          <span class="wpt-label" data-i18n-zh="速度（音符间隔 ms）" data-i18n-en="Speed (note gap ms)"></span>
-          <input id="wpt-audio-speed" type="range" min="120" max="800" step="10" value="250">
-          <span id="wpt-audio-speed-value" class="wpt-value">250</span>
-        </label>
-        <label class="wpt-field">
-          <span class="wpt-label" data-i18n-zh="声道" data-i18n-en="Channel"></span>
-          <select id="wpt-audio-pan">
-            <option value="stereo" data-i18n-zh="立体声" data-i18n-en="Stereo"></option>
-            <option value="left" data-i18n-zh="左" data-i18n-en="Left"></option>
-            <option value="right" data-i18n-zh="右" data-i18n-en="Right"></option>
-          </select>
-        </label>
-      </div>
-      <div id="wpt-audio-result" class="wpt-field"></div>
-    </section>
-
-    <footer class="wpt-footer" data-i18n-zh="桌面 Chrome / Edge · Web Serial · HTTPS · 最新固件包读取自本页 latest/ 目录" data-i18n-en="Desktop Chrome / Edge · Web Serial · HTTPS · Latest firmware is read from this page's latest/ directory"></footer>
+    <footer class="wpt-footer" data-i18n-zh="桌面 Chrome / Edge · Web Serial · Web Audio · Web MIDI · HTTPS · 最新固件包读取自本页 latest/ 目录" data-i18n-en="Desktop Chrome / Edge · Web Serial · Web Audio · Web MIDI · HTTPS · Latest firmware is read from this page's latest/ directory"></footer>
   </main>
 
   <!-- WINGIE_PROD_TEST_MOCK -->
@@ -486,11 +571,18 @@
       const TRANSPORT_DISCONNECT_TIMEOUT_MS = 2000;
       const RECOVERABLE_SERIAL_ERRORS = new Set(["FramingError", "BreakError", "BufferOverrunError", "ParityError"]);
       const POLL_INTERVAL_MS = 500;
-      const MIDI_PASS_THRESHOLD = 2;
-      const MIDI_SEND_NOTES = [60, 64, 67, 72, 76];
-      const MIDI_SEND_GAP_MS = 80;
+      const MIDI_SEND_GAP_MS = 45;
       const MIDI_SEND_ACCEPT_LOSS = 2;
-      const ARP_NOTES = [60, 64, 67, 72];
+      const MIDI_LEFT_SEQUENCE = [60, 62, 64];  // ends on E4 (329.63 Hz)
+      const MIDI_RIGHT_SEQUENCE = [65, 67, 69]; // ends on A4 (440.00 Hz)
+      const MIDI_TARGET_LEFT = 64;
+      const MIDI_TARGET_RIGHT = 69;
+      const DRY_TEST_HZ = 3100;
+      const LF_TEST_HZ = 100;
+      const SOAK_TEST_HZ = 440;
+      const SOAK_SHORT_SECONDS = 5;
+      const SOAK_LONG_SECONDS = 20;
+      const AUTO_TEST_IDS = ["midi", "idle", "line", "wet", "soak", "mic"];
       const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
       const EXPECTED_PARTS = [
         {name: "bootloader", offset: 0x1000, label: "Bootloader"},
@@ -498,6 +590,49 @@
         {name: "boot_app0", offset: 0xe000, label: "Boot App0"},
         {name: "app", offset: 0x10000, label: "Wingie2 App"}
       ];
+      const THRESHOLDS = {
+        clipPeak: 0.95,
+        minSignalDb: -50,
+        idleMaxDb: -55,
+        idleMinSnrDb: 50,
+        idleMaxDeltaDb: 8.0,
+        idleMaxLfDb: -55,
+        idleMaxHumDb: -55,
+        idleMaxPopPeak: 0.02,
+        maxDcOffset: 0.02,
+        lineMinToneDb: -45,
+        lineMaxDeltaDb: 1.5,
+        lineMinIsolationDb: 45,
+        lineMaxThdPct: 0.5,
+        lfMaxDeltaDb: 1.5,
+        lfMaxRolloffDb: 3.5,
+        wetMinTailDb: -60,
+        wetMinSnrAboveIdleDb: 12,
+        wetPitchTolRatio: 0.035,
+        soakMinDb: -50,
+        soakMaxDriftDb: 2.5,
+        soakDropoutDb: 6.0,
+        micMinDb: -82,
+        micMaxDeltaDb: 4.5,
+        micMaxLfDeltaDb: 6.0,
+        micMinCorr: 0.25,
+        micCorrSignalGateDb: -92,
+        micMaxPopPeak: 0.5
+      };
+      const CAPTURE_WORKLET_SOURCE = [
+        "class WptCaptureProcessor extends AudioWorkletProcessor {",
+        "  process(inputs) {",
+        "    const input = inputs[0];",
+        "    if (input && input.length > 0 && input[0] && input[0].length > 0) {",
+        "      const left = new Float32Array(input[0]);",
+        "      const right = new Float32Array(input.length > 1 && input[1] ? input[1] : input[0]);",
+        "      this.port.postMessage({left, right}, [left.buffer, right.buffer]);",
+        "    }",
+        "    return true;",
+        "  }",
+        "}",
+        'registerProcessor("wpt-capture", WptCaptureProcessor);'
+      ].join("\n");
       const mock = window.__WINGIE_PROD_MOCK__ || null;
 
       const root = document.querySelector("#wingie-prod-test");
@@ -514,32 +649,41 @@
         progress: root.querySelector(".wpt-progress"),
         progressFill: root.querySelector("#wpt-progress-fill"),
         log: root.querySelector("#wpt-log"),
+        benchRefresh: root.querySelector("#wpt-bench-refresh"),
         midiDevice: root.querySelector("#wpt-midi-device"),
-        midiRefresh: root.querySelector("#wpt-midi-refresh"),
-        midiSend: root.querySelector("#wpt-midi-send"),
-        midiSendStatus: root.querySelector("#wpt-midi-send-status"),
-        midiSendResult: root.querySelector("#wpt-midi-send-result"),
-        midiStart: root.querySelector("#wpt-midi-start"),
-        midiStop: root.querySelector("#wpt-midi-stop"),
-        midiStatus: root.querySelector("#wpt-midi-status"),
-        midiRx: root.querySelector("#wpt-midi-rx"),
-        midiNoteLeft: root.querySelector("#wpt-midi-note-left"),
-        midiNoteRight: root.querySelector("#wpt-midi-note-right"),
-        midiResult: root.querySelector("#wpt-midi-result"),
-        audioDevice: root.querySelector("#wpt-audio-device"),
-        audioRefresh: root.querySelector("#wpt-audio-refresh"),
-        audioStart: root.querySelector("#wpt-audio-start"),
-        audioStop: root.querySelector("#wpt-audio-stop"),
-        audioStatus: root.querySelector("#wpt-audio-status"),
-        audioResult: root.querySelector("#wpt-audio-result"),
-        audioVolume: root.querySelector("#wpt-audio-volume"),
-        audioSpeed: root.querySelector("#wpt-audio-speed"),
-        audioSpeedValue: root.querySelector("#wpt-audio-speed-value"),
-        audioPan: root.querySelector("#wpt-audio-pan"),
+        audioOutDevice: root.querySelector("#wpt-audio-out-device"),
+        audioOutPair: root.querySelector("#wpt-audio-out-pair"),
+        audioInDevice: root.querySelector("#wpt-audio-in-device"),
+        audioInPair: root.querySelector("#wpt-audio-in-pair"),
+        autoStart: root.querySelector("#wpt-auto-start"),
+        autoStop: root.querySelector("#wpt-auto-stop"),
+        autoSkipSource: root.querySelector("#wpt-auto-skip-source"),
+        autoLongSoak: root.querySelector("#wpt-auto-long-soak"),
+        autoStatus: root.querySelector("#wpt-auto-status"),
+        autoPrompt: root.querySelector("#wpt-auto-prompt"),
+        autoTable: root.querySelector("#wpt-auto-table"),
         monitorToggle: root.querySelector("#wpt-monitor-toggle"),
         countsReset: root.querySelector("#wpt-counts-reset"),
         countsStatus: root.querySelector("#wpt-counts-status")
       };
+
+      const stepRows = {};
+      for (const id of AUTO_TEST_IDS) {
+        const row = elements.autoTable.querySelector(`tr[data-test="${id}"]`);
+        stepRows[id] = {
+          row,
+          status: row.querySelector(".wpt-step-status"),
+          detail: row.querySelector(".wpt-step-detail")
+        };
+      }
+
+      function createInitialSteps() {
+        const steps = {};
+        for (const id of AUTO_TEST_IDS) {
+          steps[id] = {state: "idle", statusMsg: copy("待测", "Pending"), detailMsg: copy("—", "—")};
+        }
+        return steps;
+      }
 
       const state = {
         port: null,
@@ -570,16 +714,23 @@
         counts: null,
         midiAccess: null,
         midiOutputs: [],
-        midiSendActive: false,
-        midiSendPending: null,
-        midiTestActive: false,
-        midiTestBaseline: 0,
-        midiTestPassed: false,
-        audioDevices: [],
-        audioContext: null,
-        audioTimer: null,
-        audioPlaying: false,
-        audioNoteIndex: 0,
+        audioOutputs: [],
+        audioInputs: [],
+        audioOutChannels: 2,
+        audioInChannels: 2,
+        outProbeToken: 0,
+        inProbeToken: 0,
+        loadingBench: false,
+        autoRunning: false,
+        autoAbort: null,
+        autoSkipResolver: null,
+        autoWaitingSource: null,
+        autoBenchSession: null,
+        autoSteps: createInitialSteps(),
+        autoStatusState: "idle",
+        autoStatusMessage: copy("未开始", "Not started"),
+        autoPromptMessage: null,
+        autoSkipMessage: copy("跳过此步", "Skip step"),
         protocolSupported: true,
         monitorActive: false,
         busy: false,
@@ -589,21 +740,18 @@
         packageStatusMessage: null,
         countsStatusState: "idle",
         countsStatusMessage: null,
-        midiSendStatusState: "idle",
-        midiSendStatusMessage: null,
-        midiSendResultMessage: null,
-        midiStatusState: "idle",
-        midiStatusMessage: null,
-        midiResultMessage: null,
-        audioStatusState: "idle",
-        audioStatusMessage: null,
-        audioResultMessage: null,
         alertMessage: null,
         alertSource: null
       };
 
       function copy(chinese, english) {
         return {zh: chinese, en: english};
+      }
+
+      function makeLocalizedError(chinese, english) {
+        const error = new Error(languageText(chinese, english));
+        error.localized = copy(chinese, english);
+        return error;
       }
 
       function languageText(chinese, english) {
@@ -620,28 +768,37 @@
         return `${NOTE_NAMES[note % 12]}${Math.floor(note / 12) - 1}`;
       }
 
+      function midiNoteToHz(note, a3Hz = 440) {
+        return a3Hz * Math.pow(2, (note - 69) / 12);
+      }
+
+      function sleepScale() {
+        return mock && mock.timing && Number(mock.timing.sleepScale) > 0 ? Number(mock.timing.sleepScale) : 1;
+      }
+
+      function scaledMs(ms) {
+        return Math.max(5, Math.round(ms * sleepScale()));
+      }
+
       function applyLanguage() {
         root.querySelectorAll("[data-i18n-zh]").forEach((element) => {
           element.textContent = state.language === "zh" ? element.dataset.i18nZh : element.dataset.i18nEn;
         });
         document.documentElement.lang = state.language === "zh" ? "zh-CN" : "en";
+        document.title = languageText("Wingie2 产测", "Wingie2 Production Test");
         elements.language.textContent = state.language === "zh" ? "中文 / EN" : "EN / 中文";
         elements.deviceStatus.dataset.state = state.deviceStatusState;
         elements.deviceStatus.textContent = localized(state.deviceStatusMessage);
         elements.packageStatus.textContent = localized(state.packageStatusMessage);
         elements.countsStatus.dataset.state = state.countsStatusState;
         elements.countsStatus.textContent = localized(state.countsStatusMessage);
-        elements.midiSendStatus.dataset.state = state.midiSendStatusState;
-        elements.midiSendStatus.textContent = localized(state.midiSendStatusMessage);
-        elements.midiSendResult.textContent = localized(state.midiSendResultMessage);
-        elements.midiStatus.dataset.state = state.midiStatusState;
-        elements.midiStatus.textContent = localized(state.midiStatusMessage);
-        elements.midiResult.textContent = localized(state.midiResultMessage);
-        elements.audioStatus.dataset.state = state.audioStatusState;
-        elements.audioStatus.textContent = localized(state.audioStatusMessage);
-        elements.audioResult.textContent = localized(state.audioResultMessage);
+        elements.autoStatus.dataset.state = state.autoStatusState;
+        elements.autoStatus.textContent = localized(state.autoStatusMessage);
+        elements.autoPrompt.textContent = localized(state.autoPromptMessage);
+        elements.autoPrompt.hidden = !state.autoPromptMessage;
+        elements.autoSkipSource.textContent = localized(state.autoSkipMessage);
         elements.alert.textContent = localized(state.alertMessage);
-        renderMidiLive();
+        renderAutoSteps();
         renderCounts();
         renderControls();
       }
@@ -668,37 +825,49 @@
         setStatus(elements.countsStatus, status, localized(state.countsStatusMessage));
       }
 
-      function setMidiSendStatus(status, message) {
-        state.midiSendStatusState = status;
-        state.midiSendStatusMessage = message || null;
-        setStatus(elements.midiSendStatus, status, localized(state.midiSendStatusMessage));
+      function setAutoStatus(status, message) {
+        state.autoStatusState = status;
+        state.autoStatusMessage = message || null;
+        setStatus(elements.autoStatus, status, localized(state.autoStatusMessage));
       }
 
-      function setMidiSendResult(message) {
-        state.midiSendResultMessage = message || null;
-        elements.midiSendResult.textContent = localized(state.midiSendResultMessage);
+      function setAutoPrompt(message, skipLabel = null) {
+        state.autoPromptMessage = message || null;
+        if (skipLabel) state.autoSkipMessage = skipLabel;
+        elements.autoPrompt.textContent = localized(state.autoPromptMessage);
+        elements.autoPrompt.hidden = !state.autoPromptMessage;
+        elements.autoSkipSource.textContent = localized(state.autoSkipMessage);
+        elements.autoSkipSource.hidden = !state.autoWaitingSource;
       }
 
-      function setMidiStatus(status, message) {
-        state.midiStatusState = status;
-        state.midiStatusMessage = message || null;
-        setStatus(elements.midiStatus, status, localized(state.midiStatusMessage));
+      function setStep(id, stepState, statusMsg, detailMsg) {
+        const entry = state.autoSteps[id];
+        if (!entry) return;
+        entry.state = stepState;
+        entry.statusMsg = statusMsg;
+        entry.detailMsg = detailMsg;
+        renderAutoStep(id);
       }
 
-      function setMidiResult(message) {
-        state.midiResultMessage = message || null;
-        elements.midiResult.textContent = localized(state.midiResultMessage);
+      function renderAutoStep(id) {
+        const entry = state.autoSteps[id];
+        const refs = stepRows[id];
+        if (!entry || !refs) return;
+        refs.row.dataset.state = entry.state;
+        setStatus(refs.status, entry.state, localized(entry.statusMsg));
+        refs.detail.textContent = localized(entry.detailMsg);
       }
 
-      function setAudioStatus(status, message) {
-        state.audioStatusState = status;
-        state.audioStatusMessage = message || null;
-        setStatus(elements.audioStatus, status, localized(state.audioStatusMessage));
+      function renderAutoSteps() {
+        for (const id of AUTO_TEST_IDS) renderAutoStep(id);
       }
 
-      function setAudioResult(message) {
-        state.audioResultMessage = message || null;
-        elements.audioResult.textContent = localized(state.audioResultMessage);
+      function resetAutoSteps() {
+        state.autoSteps = createInitialSteps();
+        renderAutoSteps();
+        setAutoStatus("idle", copy("未开始", "Not started"));
+        state.autoWaitingSource = null;
+        setAutoPrompt(null);
       }
 
       function showAlert(message, kind = "info", source = null) {
@@ -722,14 +891,12 @@
         elements.progress.setAttribute("aria-valuenow", String(Math.round(clipped)));
       }
 
-      function formatBytes(bytes) {
-        if (bytes < 1024) return `${bytes} B`;
-        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-        return `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
-      }
-
       function hexadecimal(value) {
         return `0x${value.toString(16)}`;
+      }
+
+      function sleep(ms) {
+        return new Promise((resolve) => window.setTimeout(resolve, ms));
       }
 
       async function withTimeout(promise, milliseconds, message) {
@@ -996,11 +1163,9 @@
         }
       }
 
-      // ---- serial JSON protocol (wingie_config pattern) ----
+      // ---- serial JSON protocol ----
 
       function extractProtocolPayload(line) {
-        // 先找最后一个标准协议帧起始标记 <{"v":1,，避免开机乱码以 < 开头或
-        // 前帧缺换行粘连新帧（<garbage<{"v":1,...}）时被 startsWith("<") 误抢。
         const marker = line.lastIndexOf('<{"v":1,');
         if (marker >= 0) return line.slice(marker + 1);
         return line.startsWith("<") ? line.slice(1) : null;
@@ -1044,8 +1209,6 @@
               }
             } catch (error) {
               if (state.disconnecting) break;
-              // ESP32 上电/刷后复位阶段 ROM 74880 baud 切换 115200 baud 会触发可恢复串口帧错，
-              // 浏览器随后会重建 port.readable；清空残行并重新挂载 reader 继续读取。
               if (error && RECOVERABLE_SERIAL_ERRORS.has(error.name)) {
                 state.inputBuffer = "";
                 shouldContinue = true;
@@ -1060,7 +1223,7 @@
               if (state.reader === reader) state.reader = null;
             }
             if (!shouldContinue) break;
-            await new Promise((resolve) => window.setTimeout(resolve, 20));
+            await sleep(20);
           }
         } finally {
           state.readLoopEnded = true;
@@ -1126,41 +1289,27 @@
       async function helloWhenReady(timeout = HELLO_TOTAL_TIMEOUT_MS, isAborted = null) {
         const deadline = Date.now() + timeout;
         while (true) {
-          if (isAborted && isAborted()) {
-            throw new Error(languageText("USB 已断开。", "USB disconnected."));
-          }
+          if (isAborted && isAborted()) throw new Error(languageText("USB 已断开。", "USB disconnected."));
           if (state.readLoopError) throw state.readLoopError;
-          if (state.readLoopEnded) {
-            throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
-          }
-          if (state.disconnecting || !state.writer) {
-            throw new Error(languageText("设备已断开。", "Device disconnected."));
-          }
+          if (state.readLoopEnded) throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
+          if (state.disconnecting || !state.writer) throw new Error(languageText("设备已断开。", "Device disconnected."));
           const remaining = deadline - Date.now();
           if (remaining <= 0) throw new Error("hello timeout");
           try {
-            // 先发换行清掉固件侧可能因插拔或切波特率毛刺卡住的半帧
             await sendLine("\n");
             return await request("hello", {}, Math.min(HELLO_ATTEMPT_TIMEOUT_MS, remaining));
           } catch (error) {
-            if (isAborted && isAborted()) {
-              throw new Error(languageText("USB 已断开。", "USB disconnected."));
-            }
+            if (isAborted && isAborted()) throw new Error(languageText("USB 已断开。", "USB disconnected."));
             if (state.readLoopError) throw state.readLoopError;
-            if (state.readLoopEnded) {
-              throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
-            }
+            if (state.readLoopEnded) throw new Error(languageText("串口读取流已结束。", "Serial read stream ended."));
             const code = error.payload && error.payload.error && error.payload.error.code;
-            // 上电/复位后启动期（实测约 2.7s，全新空 NVS 首次写入更长）内发出的 hello
-            // 会落在串口驱动就绪前而丢失，无任何应答；清帧换行若冲出前次残留的同 id 半帧
-            // 或线路切波特率畸变也会回 invalid_json（下一次重发 id 已递增）。均按短超时重发。
             const timedOut = / timeout$/.test(error.message);
             const retryable = code === "busy" || code === "invalid_json" || timedOut;
             if (!retryable || state.disconnecting || !state.writer || Date.now() + HELLO_RETRY_DELAY_MS >= deadline) {
               throw error;
             }
             setDeviceStatus("working", copy("Wingie2 正在启动…", "Wingie2 is starting…"));
-            await new Promise((resolve) => window.setTimeout(resolve, HELLO_RETRY_DELAY_MS));
+            await sleep(HELLO_RETRY_DELAY_MS);
           }
         }
       }
@@ -1174,15 +1323,13 @@
 
       async function openPortWithRetry(port, retries = 0, isAborted = null) {
         for (let attempt = 0; attempt <= retries; attempt += 1) {
-          if (isAborted && isAborted()) {
-            throw new Error(languageText("USB 已断开。", "USB disconnected."));
-          }
+          if (isAborted && isAborted()) throw new Error(languageText("USB 已断开。", "USB disconnected."));
           try {
             await port.open({baudRate: 115200});
             return;
           } catch (error) {
             if (attempt >= retries || !isTransientOpenError(error)) throw error;
-            await new Promise((resolve) => window.setTimeout(resolve, POST_FLASH_RECONNECT_DELAY_MS));
+            await sleep(POST_FLASH_RECONNECT_DELAY_MS);
           }
         }
       }
@@ -1194,9 +1341,7 @@
         state.readLoopError = null;
         await openPortWithRetry(port, openRetries, isAborted);
         state.port = port;
-        if (isAborted && isAborted()) {
-          throw new Error(languageText("USB 已断开。", "USB disconnected."));
-        }
+        if (isAborted && isAborted()) throw new Error(languageText("USB 已断开。", "USB disconnected."));
         state.writer = state.port.writable.getWriter();
         state.readLoop = readSerialLoop();
         const hello = await helloWhenReady(HELLO_TOTAL_TIMEOUT_MS, isAborted);
@@ -1206,10 +1351,10 @@
         state.deviceVersion = typeof hello.firmware === "string" && hello.firmware ? hello.firmware : null;
         state.protocolSupported = true;
         state.connected = true;
-        // 连接成功后自动开启控件监视，无需额外勾选
         state.monitorActive = true;
         elements.monitorToggle.checked = true;
         state.counts = null;
+        resetAutoSteps();
         setCountsStatus("working", copy("监视中：请逐一操作控件…", "Monitoring: operate each control…"));
         renderCounts();
         refreshVersionStatus();
@@ -1233,7 +1378,7 @@
         if (!port) return true;
         if (!port.readable && !port.writable) return true;
         if ((port.readable && port.readable.locked) || (port.writable && port.writable.locked)) {
-          await new Promise((resolve) => window.setTimeout(resolve, 100));
+          await sleep(100);
           if ((port.readable && port.readable.locked) || (port.writable && port.writable.locked)) {
             return false;
           }
@@ -1243,7 +1388,7 @@
           return true;
         } catch {
         }
-        await new Promise((resolve) => window.setTimeout(resolve, 100));
+        await sleep(100);
         if (!port.readable && !port.writable) return true;
         try {
           await withTimeout(port.close(), 1000, "port.close timeout");
@@ -1261,32 +1406,20 @@
         elements.monitorToggle.checked = false;
         state.midiRx = 0;
         state.notes = {left: null, right: null};
-        state.midiTestActive = false;
-        state.midiTestBaseline = 0;
-        state.midiTestPassed = false;
-        state.midiSendActive = false;
-        state.midiSendPending = null;
-        renderMidiLive();
-        setMidiSendStatus("idle", null);
-        setMidiSendResult(null);
-        setMidiStatus("idle", null);
-        setMidiResult(null);
+        resetAutoSteps();
         setCountsStatus("idle", null);
         renderCounts();
       }
 
       async function connect() {
-        if (state.busy || state.connected) return;
+        if (state.busy || state.connected || state.autoRunning) return;
         state.busy = true;
         showAlert("");
         setDeviceStatus("working", copy("正在连接…", "Connecting…"));
         renderControls();
         try {
           if (state.disconnectPromise) {
-            await Promise.race([
-              state.disconnectPromise,
-              new Promise((resolve) => window.setTimeout(resolve, 3000))
-            ]);
+            await Promise.race([state.disconnectPromise, sleep(3000)]);
             if (state.disconnectPromise) {
               const pendingError = new Error(languageText("上一次断开串口尚未完成，请稍后重试或刷新页面。", "Previous serial disconnect has not finished. Retry shortly or reload this page."));
               pendingError.disconnectPending = true;
@@ -1298,7 +1431,7 @@
           }
           const selectedPort = await navigator.serial.requestPort();
           await openAndHandshake(selectedPort);
-          showAlert(copy("已连接，控件监视已开启；设备每 500ms 上报控件计数与 MIDI 统计。", "Connected and control monitor enabled; device reports control counts and MIDI stats every 500 ms."), "success");
+          showAlert(copy("已连接，控件监视已开启；可点“开始自动检测”跑完音频与 MIDI 检测。", "Connected and control monitor enabled. Click “Start auto test” to run audio and MIDI checks."), "success");
         } catch (error) {
           const released = error && error.disconnectPending ? false : await disconnect(false);
           setDeviceStatus("error", copy("连接失败", "Connection failed"));
@@ -1323,6 +1456,7 @@
 
       async function disconnect(announce = true) {
         if (state.disconnectPromise) return state.disconnectPromise;
+        abortAutoTest();
         let finishDisconnect;
         state.disconnectPromise = new Promise((resolve) => { finishDisconnect = resolve; });
         let released = true;
@@ -1361,8 +1495,6 @@
           state.disconnecting = false;
           state.inputBuffer = "";
           resetDeviceTestState();
-          // connect() / flashFirmware() 持有 state.busy 时由调用方掌控 #wpt-device-status，
-          // 避免在途或预断连将其覆写回“未连接”。
           if (!state.busy) {
             setDeviceStatus("idle", copy("未连接", "Not connected"));
           }
@@ -1426,42 +1558,33 @@
         state.midiRx = Number(response.midi_rx) || 0;
         state.notes = response.note || state.notes;
         state.counts = response.counts || state.counts;
-        renderMidiLive();
-        if (state.midiSendPending) evaluateMidiSendTest();
-        if (state.midiTestActive) evaluateMidiTest();
-        if (state.monitorActive) {
-          renderCounts();
-        }
+        if (state.monitorActive) renderCounts();
       }
 
-      // ---- MIDI output device (Web MIDI) ----
+      // ---- bench devices (MIDI + Audio Out/In + Channel pairs) ----
 
       function handleMidiStateChange() {
         populateMidiDevices();
       }
 
       async function loadMidiAccess() {
-        try {
-          const previousAccess = state.midiAccess;
-          if (previousAccess && typeof previousAccess.removeEventListener === "function") {
-            previousAccess.removeEventListener("statechange", handleMidiStateChange);
-          }
-          if (mock && mock.midiAccess) {
-            state.midiAccess = mock.midiAccess;
-          } else if (navigator.requestMIDIAccess) {
-            state.midiAccess = await navigator.requestMIDIAccess();
-          } else {
-            showAlert(copy("当前浏览器不支持 Web MIDI。请使用最新版桌面 Chrome 或 Edge。", "This browser does not support Web MIDI. Use the latest desktop Chrome or Edge."), "warning");
-          }
-          if (state.midiAccess) {
-            if (typeof state.midiAccess.addEventListener === "function") {
-              state.midiAccess.addEventListener("statechange", handleMidiStateChange);
-            }
-            populateMidiDevices();
-          }
-        } catch (error) {
-          showAlert(copy(`MIDI 设备访问被拒绝或失败：${error.message}`, `MIDI access denied or failed: ${error.message}`), "error");
+        const previousAccess = state.midiAccess;
+        if (previousAccess && typeof previousAccess.removeEventListener === "function") {
+          previousAccess.removeEventListener("statechange", handleMidiStateChange);
         }
+        if (mock && mock.midiAccess) {
+          state.midiAccess = mock.midiAccess;
+        } else if (navigator.requestMIDIAccess) {
+          state.midiAccess = await navigator.requestMIDIAccess();
+        } else {
+          state.midiAccess = null;
+        }
+        if (state.midiAccess) {
+          if (typeof state.midiAccess.addEventListener === "function") {
+            state.midiAccess.addEventListener("statechange", handleMidiStateChange);
+          }
+        }
+        populateMidiDevices();
       }
 
       function populateMidiDevices() {
@@ -1472,9 +1595,9 @@
         if (!state.midiAccess) {
           const placeholder = document.createElement("option");
           placeholder.value = "";
-          placeholder.dataset.i18nZh = "未加载";
-          placeholder.dataset.i18nEn = "Not loaded";
-          placeholder.textContent = languageText("未加载", "Not loaded");
+          placeholder.dataset.i18nZh = "未加载 / 不支持";
+          placeholder.dataset.i18nEn = "Not loaded / unavailable";
+          placeholder.textContent = languageText("未加载 / 不支持", "Not loaded / unavailable");
           select.append(placeholder);
         } else {
           state.midiAccess.outputs.forEach((output) => {
@@ -1484,275 +1607,1651 @@
             option.textContent = output.name || output.id;
             select.append(option);
           });
-          if (state.midiOutputs.length === 0) {
-            const placeholder = document.createElement("option");
-            placeholder.value = "";
-            placeholder.dataset.i18nZh = "未找到 MIDI 输出设备";
-            placeholder.dataset.i18nEn = "No MIDI output device found";
-            placeholder.textContent = languageText("未找到 MIDI 输出设备", "No MIDI output device found");
-            select.append(placeholder);
-          } else if (previous && state.midiOutputs.some((output) => output.id === previous)) {
+          const noneOption = document.createElement("option");
+          noneOption.value = "";
+          noneOption.dataset.i18nZh = state.midiOutputs.length ? "跳过 MIDI" : "未找到 MIDI 输出";
+          noneOption.dataset.i18nEn = state.midiOutputs.length ? "Skip MIDI" : "No MIDI output found";
+          noneOption.textContent = state.midiOutputs.length
+            ? languageText("跳过 MIDI", "Skip MIDI")
+            : languageText("未找到 MIDI 输出", "No MIDI output found");
+          select.append(noneOption);
+          if (previous !== null && (previous === "" || state.midiOutputs.some((output) => output.id === previous))) {
             select.value = previous;
+          } else if (state.midiOutputs.length > 0) {
+            select.value = state.midiOutputs[0].id;
           }
         }
         renderControls();
       }
 
       function selectedMidiOutput() {
-        return state.midiOutputs.find((output) => output.id === elements.midiDevice.value) || state.midiOutputs[0] || null;
+        if (!elements.midiDevice.value) return null;
+        return state.midiOutputs.find((output) => output.id === elements.midiDevice.value) || null;
       }
 
-      async function sendMidiTestSequence() {
-        if (!state.connected || !state.protocolSupported || state.busy || state.midiSendActive) return;
-        const output = selectedMidiOutput();
-        if (!output) {
-          showAlert(copy("请先加载并选择 MIDI 输出设备。", "Load and pick a MIDI output device first."), "warning");
-          return;
-        }
-        state.midiSendActive = true;
-        state.midiSendPending = {
-          baseline: state.midiRx,
-          expected: MIDI_SEND_NOTES.length * 2,
-          received: 0,
-          startedAt: Date.now()
-        };
-        localStorage.setItem("wpt-midi-device", output.id);
-        setMidiSendStatus("working", copy("正在发送…", "Sending…"));
-        setMidiSendResult(null);
-        renderControls();
-        try {
-          for (const pitch of MIDI_SEND_NOTES) {
-            if (!state.connected || !state.midiSendActive) break;
-            output.send([0x90, pitch, 100]);
-            await new Promise((resolve) => window.setTimeout(resolve, MIDI_SEND_GAP_MS));
-            output.send([0x80, pitch, 0]);
-            await new Promise((resolve) => window.setTimeout(resolve, MIDI_SEND_GAP_MS));
-          }
-          if (state.connected && state.midiSendActive) {
-            appendLog(`已向 ${output.name || output.id} 发送 ${MIDI_SEND_NOTES.length} 个音符（${MIDI_SEND_NOTES.length * 2} 条消息），等待 Wingie2 接收计数…`);
-          }
-        } catch (error) {
-          state.midiSendActive = false;
-          state.midiSendPending = null;
-          setMidiSendStatus("error", copy("发送失败", "Send failed"));
-          setMidiSendResult(copy(`发送失败：${error.message}`, `Send failed: ${error.message}`));
-          renderControls();
-        }
-      }
-
-      function evaluateMidiSendTest() {
-        if (!state.midiSendPending) return;
-        const pending = state.midiSendPending;
-        pending.received = Math.max(pending.received, state.midiRx - pending.baseline);
-        const minimum = pending.expected - MIDI_SEND_ACCEPT_LOSS;
-        if (pending.received >= minimum) {
-          state.midiSendPending = null;
-          state.midiSendActive = false;
-          setMidiSendStatus("pass", copy("通过：MIDI 输入通路正常", "Passed: MIDI input path is healthy"));
-          setMidiSendResult(copy(
-            `已发送 ${pending.expected} 条，Wingie2 收到 ${pending.received} 条。`,
-            `Sent ${pending.expected} messages; Wingie2 received ${pending.received}.`
-          ));
-          appendLog(`MIDI 发送测试通过：收到 ${pending.received}/${pending.expected} 条`);
-          renderControls();
-        } else if (Date.now() - pending.startedAt > 4000) {
-          state.midiSendPending = null;
-          state.midiSendActive = false;
-          setMidiSendStatus("fail", copy("失败：接收计数不足", "Failed: receive count too low"));
-          setMidiSendResult(copy(
-            `已发送 ${pending.expected} 条，Wingie2 仅收到 ${pending.received} 条。请检查 TRS 连接与设备选择。`,
-            `Sent ${pending.expected} messages; Wingie2 only received ${pending.received}. Check the TRS cable and device selection.`
-          ));
-          appendLog(`MIDI 发送测试失败：仅收到 ${pending.received}/${pending.expected} 条`);
-          renderControls();
-        } else {
-          setMidiSendResult(copy(
-            `已收到 ${pending.received}/${pending.expected} 条…`,
-            `Received ${pending.received}/${pending.expected} messages…`
-          ));
-        }
-      }
-
-      // ---- MIDI input test ----
-
-      function renderMidiLive() {
-        elements.midiRx.textContent = String(state.midiRx);
-        elements.midiNoteLeft.textContent = state.notes && Number.isInteger(state.notes.left)
-          ? noteName(state.notes.left)
-          : languageText("左 —", "Left —");
-        elements.midiNoteRight.textContent = state.notes && Number.isInteger(state.notes.right)
-          ? noteName(state.notes.right)
-          : languageText("右 —", "Right —");
-      }
-
-      function startMidiTest() {
-        state.midiTestBaseline = state.midiRx;
-        state.midiTestPassed = false;
-        state.midiTestActive = true;
-        setMidiStatus("working", copy("测试中：请发送音符…", "Testing: send notes…"));
-        setMidiResult(null);
-        renderControls();
-      }
-
-      function stopMidiTest() {
-        state.midiTestActive = false;
-        setMidiStatus("idle", copy("已停止", "Stopped"));
-        renderControls();
-      }
-
-      function evaluateMidiTest() {
-        if (state.midiTestPassed) return;
-        const received = Math.max(0, state.midiRx - state.midiTestBaseline);
-        if (received >= MIDI_PASS_THRESHOLD) {
-          state.midiTestPassed = true;
-          state.midiTestActive = false;
-          setMidiStatus("pass", copy("通过：MIDI 输入正常", "Passed: MIDI input is working"));
-          setMidiResult(copy(`已收到 ${received} 条消息，输入通路正常。`, `Received ${received} messages; input path is healthy.`));
-          renderControls();
-        } else {
-          setMidiResult(copy(`已收到 ${received} 条消息，继续发送音符…`, `Received ${received} messages so far; keep sending notes…`));
-        }
-      }
-
-      // ---- audio arp source (Web Audio) ----
-
-      function noteToFrequency(midiNote) {
-        return 440 * Math.pow(2, (midiNote - 69) / 12);
-      }
-
-      async function loadAudioDevices() {
-        try {
-          if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === "function") {
-            if (typeof navigator.mediaDevices.getUserMedia === "function") {
-              try {
-                const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-                if (stream && typeof stream.getTracks === "function") {
-                  stream.getTracks().forEach((track) => {
-                    if (track && typeof track.stop === "function") track.stop();
-                  });
-                }
-              } catch (_) {
-              }
-            }
-            const devices = await navigator.mediaDevices.enumerateDevices();
-            state.audioDevices = devices.filter((device) => device.kind === "audiooutput");
-          } else {
-            showAlert(copy("当前浏览器不支持音频设备枚举。请使用最新版桌面 Chrome 或 Edge。", "This browser does not support audio device enumeration. Use the latest desktop Chrome or Edge."), "warning");
-          }
-          populateAudioDevices();
-        } catch (error) {
-          showAlert(copy(`声卡列表读取失败：${error.message}`, `Failed to read sound card list: ${error.message}`), "error");
-        }
-      }
-
-      function populateAudioDevices() {
-        const select = elements.audioDevice;
-        const previous = localStorage.getItem("wpt-audio-device");
+      function populateChannelPairSelect(select, totalChannels, storageKey) {
+        const count = Math.max(2, Math.floor((Number(totalChannels) || 2) / 2) * 2);
+        const saved = localStorage.getItem(storageKey);
         select.replaceChildren();
-        if (state.audioDevices.length === 0) {
+        for (let offset = 0; offset < count; offset += 2) {
+          const option = document.createElement("option");
+          option.value = String(offset);
+          option.textContent = `${offset + 1}/${offset + 2}`;
+          select.append(option);
+        }
+        if (saved !== null && Number(saved) >= 0 && Number(saved) + 2 <= count) {
+          select.value = saved;
+        } else {
+          select.value = "0";
+        }
+      }
+
+      async function createAudioContextWithSink(ContextClass, sinkId) {
+        if (sinkId !== undefined && sinkId !== null && sinkId !== "") {
+          try {
+            return new ContextClass({sinkId});
+          } catch (_) {
+          }
+        }
+        const ctx = new ContextClass();
+        if (typeof sinkId === "string" && sinkId && typeof ctx.setSinkId === "function") {
+          await ctx.setSinkId(sinkId);
+        }
+        return ctx;
+      }
+
+      async function probeOutputChannels(deviceId) {
+        const token = ++state.outProbeToken;
+        let channels = 2;
+        const ContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!ContextClass || !deviceId) {
+          if (token !== state.outProbeToken) return state.audioOutChannels;
+          state.audioOutChannels = 2;
+          populateChannelPairSelect(elements.audioOutPair, 2, "wpt-audio-out-pair");
+          return 2;
+        }
+        let ctx = null;
+        try {
+          ctx = await createAudioContextWithSink(ContextClass, deviceId);
+          const rawMax = Number(ctx.destination && ctx.destination.maxChannelCount);
+          channels = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 2;
+        } catch (_) {
+          channels = 2;
+        } finally {
+          if (ctx) {
+            try { await ctx.close(); } catch (_) {}
+          }
+        }
+        if (token !== state.outProbeToken) return state.audioOutChannels;
+        state.audioOutChannels = channels;
+        populateChannelPairSelect(elements.audioOutPair, channels, "wpt-audio-out-pair");
+        appendLog(`输出声卡通道探测：${channels} 通道`);
+        return channels;
+      }
+
+      async function probeInputChannels(deviceId) {
+        const token = ++state.inProbeToken;
+        let channels = 2;
+        if (!deviceId || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          if (token !== state.inProbeToken) return state.audioInChannels;
+          state.audioInChannels = 2;
+          populateChannelPairSelect(elements.audioInPair, 2, "wpt-audio-in-pair");
+          return 2;
+        }
+        let stream = null;
+        let capMax = null;
+        let gotCh = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: {exact: deviceId},
+              channelCount: {ideal: 32},
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            }
+          });
+          const tracks = stream && typeof stream.getAudioTracks === "function"
+            ? stream.getAudioTracks()
+            : (stream && typeof stream.getTracks === "function" ? stream.getTracks() : []);
+          const track = tracks[0];
+          const settings = track && typeof track.getSettings === "function" ? track.getSettings() : null;
+          const caps = track && typeof track.getCapabilities === "function" ? track.getCapabilities() : null;
+          gotCh = Number(settings && settings.channelCount);
+          capMax = Number(caps && caps.channelCount && caps.channelCount.max);
+          if (Number.isFinite(gotCh) && gotCh >= 1) {
+            channels = gotCh;
+          }
+          // 部分 Chrome 版本 ideal:32 仍默认给 2 通道，若 getCapabilities 声明更多通道则按 exact 实测一次
+          if (Number.isFinite(capMax) && capMax > channels) {
+            stopMediaStream(stream);
+            stream = null;
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  deviceId: {exact: deviceId},
+                  channelCount: {exact: capMax},
+                  echoCancellation: false,
+                  noiseSuppression: false,
+                  autoGainControl: false
+                }
+              });
+              const t2 = (typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : stream.getTracks())[0];
+              const s2 = t2 && typeof t2.getSettings === "function" ? t2.getSettings() : null;
+              const ch2 = Number(s2 && s2.channelCount);
+              if (Number.isFinite(ch2) && ch2 >= 1) channels = ch2;
+            } catch (_) {
+            }
+          }
+        } catch (_) {
+          channels = 2;
+        } finally {
+          stopMediaStream(stream);
+        }
+        if (token !== state.inProbeToken) return state.audioInChannels;
+        state.audioInChannels = channels;
+        populateChannelPairSelect(elements.audioInPair, channels, "wpt-audio-in-pair");
+        appendLog(`输入声卡通道探测：当前 ${channels} 通道（capMax=${Number.isFinite(capMax) ? capMax : "?"}）`);
+        return channels;
+      }
+
+      function stopMediaStream(stream) {
+        if (!stream || typeof stream.getTracks !== "function") return;
+        stream.getTracks().forEach((track) => {
+          if (track && typeof track.stop === "function") {
+            try { track.stop(); } catch (_) {}
+          }
+        });
+      }
+
+      function populateAudioDeviceSelect(select, list, storageKey, emptyZh, emptyEn) {
+        const previous = localStorage.getItem(storageKey);
+        select.replaceChildren();
+        if (list.length === 0) {
           const placeholder = document.createElement("option");
           placeholder.value = "";
-          placeholder.dataset.i18nZh = "未找到声卡";
-          placeholder.dataset.i18nEn = "No sound card found";
-          placeholder.textContent = languageText("未找到声卡", "No sound card found");
+          placeholder.dataset.i18nZh = emptyZh;
+          placeholder.dataset.i18nEn = emptyEn;
+          placeholder.textContent = languageText(emptyZh, emptyEn);
           select.append(placeholder);
         } else {
-          state.audioDevices.forEach((device) => {
+          list.forEach((device) => {
             const option = document.createElement("option");
             option.value = device.deviceId;
             option.textContent = device.label || device.deviceId;
             select.append(option);
           });
-          if (previous && state.audioDevices.some((device) => device.deviceId === previous)) {
+          if (previous && list.some((device) => device.deviceId === previous)) {
             select.value = previous;
+          } else {
+            select.value = list[0].deviceId;
           }
         }
+      }
+
+      function selectedAudioOutput() {
+        return state.audioOutputs.find((d) => d.deviceId === elements.audioOutDevice.value) || null;
+      }
+
+      function selectedAudioInput() {
+        return state.audioInputs.find((d) => d.deviceId === elements.audioInDevice.value) || null;
+      }
+
+      async function loadBenchDevices() {
+        if (state.loadingBench || state.autoRunning) return;
+        state.loadingBench = true;
         renderControls();
+        try {
+          try {
+            await loadMidiAccess();
+          } catch (midiErr) {
+            appendLog(`MIDI 设备读取失败：${midiErr.message}`);
+          }
+          if (navigator.mediaDevices && typeof navigator.mediaDevices.enumerateDevices === "function") {
+            let permissionDenied = false;
+            if (typeof navigator.mediaDevices.getUserMedia === "function") {
+              let probeStream = null;
+              try {
+                probeStream = await navigator.mediaDevices.getUserMedia({audio: true});
+              } catch (gumErr) {
+                const errName = gumErr && gumErr.name ? gumErr.name : "";
+                if (errName === "NotAllowedError" || errName === "PermissionDeniedError" || errName === "SecurityError") {
+                  permissionDenied = true;
+                }
+              } finally {
+                stopMediaStream(probeStream);
+              }
+            }
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            state.audioOutputs = devices.filter((device) => device.kind === "audiooutput" && device.deviceId);
+            state.audioInputs = permissionDenied ? [] : devices.filter((device) => device.kind === "audioinput" && device.deviceId);
+            populateAudioDeviceSelect(elements.audioOutDevice, state.audioOutputs, "wpt-audio-out-device", "未找到输出声卡", "No audio output");
+            populateAudioDeviceSelect(elements.audioInDevice, state.audioInputs, "wpt-audio-in-device", "未找到输入声卡", "No audio input");
+            if (permissionDenied) {
+              showAlert(copy("浏览器未授予音频输入权限，无法读取声卡列表；请允许权限后重新加载。", "Audio input permission was denied. Allow microphone permission in the browser and reload devices."), "warning");
+            }
+            const outDev = selectedAudioOutput();
+            const inDev = selectedAudioInput();
+            await probeOutputChannels(outDev ? outDev.deviceId : "");
+            if (!permissionDenied) {
+              await probeInputChannels(inDev ? inDev.deviceId : "");
+            } else {
+              state.audioInChannels = 2;
+              populateChannelPairSelect(elements.audioInPair, 2, "wpt-audio-in-pair");
+            }
+          } else {
+            showAlert(copy("当前浏览器不支持音频设备枚举。请使用最新版桌面 Chrome 或 Edge。", "This browser does not support audio device enumeration. Use the latest desktop Chrome or Edge."), "warning");
+          }
+        } catch (error) {
+          showAlert(copy(`设备列表读取失败：${error.message}`, `Failed to read device list: ${error.message}`), "error");
+        } finally {
+          state.loadingBench = false;
+          renderControls();
+        }
       }
 
-      function selectedAudioDevice() {
-        return state.audioDevices.find((device) => device.deviceId === elements.audioDevice.value) || state.audioDevices[0] || null;
+      // ---- pure-JS Radix-2 FFT & DSP analyzers ----
+
+      function largestPowerOfTwo(limit, cap = 65536) {
+        let n = 1;
+        const maxN = Math.min(limit, cap);
+        while (n * 2 <= maxN) n *= 2;
+        return n;
       }
 
-      async function startArp() {
-        if (state.audioPlaying) return;
-        const device = selectedAudioDevice();
-        if (!device) {
-          showAlert(copy("请先加载并选择声卡。", "Load and pick a sound card first."), "warning");
+      function fftRadix2(re, im) {
+        const n = re.length;
+        for (let i = 1, j = 0; i < n; i += 1) {
+          let bit = n >> 1;
+          while (j & bit) {
+            j ^= bit;
+            bit >>= 1;
+          }
+          j ^= bit;
+          if (i < j) {
+            let tmp = re[i]; re[i] = re[j]; re[j] = tmp;
+            tmp = im[i]; im[i] = im[j]; im[j] = tmp;
+          }
+        }
+        for (let len = 2; len <= n; len <<= 1) {
+          const half = len >> 1;
+          const angle = (-2 * Math.PI) / len;
+          const wStepRe = Math.cos(angle);
+          const wStepIm = Math.sin(angle);
+          for (let start = 0; start < n; start += len) {
+            let wRe = 1;
+            let wIm = 0;
+            for (let k = 0; k < half; k += 1) {
+              const even = start + k;
+              const odd = even + half;
+              const tRe = wRe * re[odd] - wIm * im[odd];
+              const tIm = wRe * im[odd] + wIm * re[odd];
+              re[odd] = re[even] - tRe;
+              im[odd] = im[even] - tIm;
+              re[even] += tRe;
+              im[even] += tIm;
+              const nextRe = wRe * wStepRe - wIm * wStepIm;
+              wIm = wRe * wStepIm + wIm * wStepRe;
+              wRe = nextRe;
+            }
+          }
+        }
+      }
+
+      function toDbPower(power) {
+        if (!Number.isFinite(power)) return -120;
+        return 10 * Math.log10(Math.max(power, 1e-24));
+      }
+
+      function computeSpectrum(samples, sampleRate) {
+        if (!samples || samples.length < 2 || !Number.isFinite(sampleRate) || sampleRate <= 0) {
+          return {
+            valid: false,
+            n: 0,
+            sampleRate: sampleRate || 48000,
+            df: 0,
+            dc: 0,
+            peak: 0,
+            rmsDb: -120,
+            re: new Float64Array(2),
+            im: new Float64Array(2),
+            power: new Float64Array(2)
+          };
+        }
+        const n = largestPowerOfTwo(samples.length, 65536);
+        let sum = 0;
+        for (let i = 0; i < n; i += 1) sum += samples[i];
+        const dc = sum / n;
+        const re = new Float64Array(n);
+        const im = new Float64Array(n);
+        let sumW2 = 0;
+        let peak = 0;
+        let sqSum = 0;
+        for (let i = 0; i < n; i += 1) {
+          const v = samples[i] - dc;
+          const av = Math.abs(v);
+          if (av > peak) peak = av;
+          sqSum += v * v;
+          const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / n));
+          sumW2 += w * w;
+          re[i] = v * w;
+        }
+        fftRadix2(re, im);
+        const half = n >> 1;
+        const power = new Float64Array(half + 1);
+        const scale = sumW2 > 0 ? (2.0 / (n * sumW2)) : 0;
+        for (let k = 0; k <= half; k += 1) {
+          let p = (re[k] * re[k] + im[k] * im[k]) * scale;
+          if (k === 0 || k === half) p *= 0.5;
+          power[k] = p;
+        }
+        return {
+          valid: true,
+          n,
+          sampleRate,
+          df: sampleRate / n,
+          dc,
+          peak,
+          rmsDb: toDbPower(sqSum / n),
+          re,
+          im,
+          power
+        };
+      }
+
+      function bandPower(spec, fLo, fHi) {
+        if (!spec || !spec.valid || spec.df <= 0) return 0;
+        const kLo = Math.max(1, Math.floor(fLo / spec.df));
+        const kHi = Math.min(spec.power.length - 1, Math.ceil(fHi / spec.df));
+        let sum = 0;
+        for (let k = kLo; k <= kHi; k += 1) {
+          const f = k * spec.df;
+          if (f >= fLo && f < fHi) sum += spec.power[k];
+        }
+        return sum;
+      }
+
+      function tonePower(spec, targetHz, binRadius = 2) {
+        if (!spec || !spec.valid || spec.df <= 0 || targetHz <= 0 || targetHz >= spec.sampleRate * 0.48) return 0;
+        const k0 = Math.round(targetHz / spec.df);
+        const lo = Math.max(1, k0 - binRadius);
+        const hi = Math.min(spec.power.length - 1, k0 + binRadius);
+        let sum = 0;
+        for (let k = lo; k <= hi; k += 1) sum += spec.power[k];
+        return sum;
+      }
+
+      function maxBlockPeak(samples) {
+        if (!samples || samples.length === 0) return 0;
+        let sum = 0;
+        for (let i = 0; i < samples.length; i += 1) sum += samples[i];
+        const dc = sum / samples.length;
+        let maxPk = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const av = Math.abs(samples[i] - dc);
+          if (av > maxPk) maxPk = av;
+        }
+        return maxPk;
+      }
+
+      function bandCrossCorrelation(specL, specR, fLo, fHi) {
+        if (!specL || !specR || !specL.valid || !specR.valid || specL.df <= 0) return 0;
+        const half = Math.min(specL.power.length, specR.power.length) - 1;
+        const kLo = Math.max(1, Math.floor(fLo / specL.df));
+        const kHi = Math.min(half, Math.ceil(fHi / specL.df));
+        let num = 0;
+        let denL = 0;
+        let denR = 0;
+        for (let k = kLo; k <= kHi; k += 1) {
+          const f = k * specL.df;
+          if (f < fLo || f >= fHi) continue;
+          const lr = specL.re[k], li = specL.im[k];
+          const rr = specR.re[k], ri = specR.im[k];
+          num += lr * rr + li * ri;
+          denL += lr * lr + li * li;
+          denR += rr * rr + ri * ri;
+        }
+        return num / (Math.sqrt(denL * denR) + 1e-24);
+      }
+
+      function analyzeToneChannel(samples, sampleRate, targetHz) {
+        const spec = computeSpectrum(samples, sampleRate);
+        if (!spec.valid) {
+          return {valid: false, f0Db: -120, rmsDb: -120, peak: 0, dc: 0, thdPct: 100};
+        }
+        const p1 = tonePower(spec, targetHz, 2);
+        let harmSum = 0;
+        for (let h = 2; h <= 5; h += 1) {
+          const fh = targetHz * h;
+          if (fh < sampleRate * 0.48) harmSum += tonePower(spec, fh, 2);
+        }
+        return {
+          valid: true,
+          f0Db: toDbPower(p1),
+          rmsDb: spec.rmsDb,
+          peak: spec.peak,
+          dc: spec.dc,
+          thdPct: Math.sqrt(harmSum / Math.max(p1, 1e-24)) * 100
+        };
+      }
+
+      function analyzeNoisePair(left, right, sampleRate) {
+        const specL = computeSpectrum(left, sampleRate);
+        const specR = computeSpectrum(right, sampleRate);
+        if (!specL.valid || !specR.valid) {
+          return {valid: false, rmsL: 0, rmsR: 0, lfL: 0, lfR: 0, humL: 0, humR: 0, dcL: 1, dcR: 1, popL: 1, popR: 1, lfCorr: 0};
+        }
+        const lfL = toDbPower(bandPower(specL, 2, 240));
+        const lfR = toDbPower(bandPower(specR, 2, 240));
+        const humL = toDbPower(Math.max(tonePower(specL, 50, 2), tonePower(specL, 60, 2)));
+        const humR = toDbPower(Math.max(tonePower(specR, 50, 2), tonePower(specR, 60, 2)));
+        const lfCorr = bandCrossCorrelation(specL, specR, 20, 240);
+        return {
+          valid: true,
+          rmsL: specL.rmsDb,
+          rmsR: specR.rmsDb,
+          lfL,
+          lfR,
+          humL,
+          humR,
+          dcL: specL.dc,
+          dcR: specR.dc,
+          popL: maxBlockPeak(left),
+          popR: maxBlockPeak(right),
+          lfCorr
+        };
+      }
+
+      function dominantPeakHz(samples, sampleRate, fLo = 60, fHi = 2200) {
+        const spec = computeSpectrum(samples, sampleRate);
+        if (!spec.valid) return {valid: false, hz: 0, peakDb: -120, rmsDb: -120};
+        const kLo = Math.max(1, Math.floor(fLo / spec.df));
+        const kHi = Math.min(spec.power.length - 1, Math.ceil(fHi / spec.df));
+        let bestK = kLo;
+        let bestP = -1;
+        for (let k = kLo; k <= kHi; k += 1) {
+          if (spec.power[k] > bestP) {
+            bestP = spec.power[k];
+            bestK = k;
+          }
+        }
+        return {valid: true, hz: bestK * spec.df, peakDb: toDbPower(bestP), rmsDb: spec.rmsDb};
+      }
+
+      function matchesHarmonic(measuredHz, targetHz, tolRatio = THRESHOLDS.wetPitchTolRatio) {
+        if (!Number.isFinite(targetHz) || targetHz <= 0 || !Number.isFinite(measuredHz) || measuredHz <= 0) return false;
+        // Wingie2 String 模式包含 1..9 次等增益谐波，全部纳入合法匹配范围
+        for (let k = 1; k <= 9; k += 1) {
+          const expected = targetHz * k;
+          if (Math.abs(measuredHz - expected) / expected <= tolRatio) return true;
+        }
+        return false;
+      }
+
+      function sliceChannel(samples, sampleRate, skipSec, takeSec) {
+        const start = Math.min(samples.length, Math.max(0, Math.floor(skipSec * sampleRate)));
+        const end = takeSec ? Math.min(samples.length, start + Math.floor(takeSec * sampleRate)) : samples.length;
+        return samples.subarray(start, Math.max(start, end));
+      }
+
+      function channelRmsDb(samples) {
+        if (!samples.length) return -120;
+        let sum = 0;
+        for (let i = 0; i < samples.length; i += 1) sum += samples[i];
+        const dc = sum / samples.length;
+        let sq = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const v = samples[i] - dc;
+          sq += v * v;
+        }
+        return toDbPower(sq / samples.length);
+      }
+
+      function channelPeak(samples) {
+        let pk = 0;
+        for (let i = 0; i < samples.length; i += 1) {
+          const av = Math.abs(samples[i]);
+          if (av > pk) pk = av;
+        }
+        return pk;
+      }
+
+      // ---- AudioBench: Dual-Context Web Audio Loopback + Mock Bridge ----
+
+      async function openAudioBenchSession(outDeviceId, outPairOffset, inDeviceId, inPairOffset) {
+        if (mock && mock.audioBench && typeof mock.audioBench.openSession === "function") {
+          return mock.audioBench.openSession({outDeviceId, outPairOffset, inDeviceId, inPairOffset});
+        }
+        const ContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!ContextClass) {
+          throw makeLocalizedError("当前浏览器不支持 Web Audio。", "This browser does not support Web Audio.");
+        }
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          throw makeLocalizedError("当前浏览器不支持音频输入采集。", "This browser does not support audio input capture.");
+        }
+
+        let outCtx = null;
+        let inCtx = null;
+        let inStream = null;
+        let workletUrl = null;
+        let workletNode = null;
+        let scriptNode = null;
+        let activeStimulus = null;
+        let recording = false;
+        let recLeftChunks = [];
+        let recRightChunks = [];
+        let recCaptured = 0;
+        let recTarget = 0;
+        let recResolve = null;
+        let closePromise = null;
+
+        const finishRecIfReady = () => {
+          if (!recording || recCaptured < recTarget || !recResolve) return;
+          recording = false;
+          const left = new Float32Array(recTarget);
+          const right = new Float32Array(recTarget);
+          let pos = 0;
+          for (let idx = 0; idx < recLeftChunks.length && pos < recTarget; idx += 1) {
+            const lc = recLeftChunks[idx];
+            const rc = recRightChunks[idx];
+            const take = Math.min(lc.length, recTarget - pos);
+            left.set(lc.subarray(0, take), pos);
+            right.set(rc.subarray(0, take), pos);
+            pos += take;
+          }
+          recLeftChunks = [];
+          recRightChunks = [];
+          const done = recResolve;
+          recResolve = null;
+          done({sampleRate: inCtx.sampleRate, left, right});
+        };
+
+        const pushFrames = (leftChunk, rightChunk) => {
+          if (!recording) return;
+          recLeftChunks.push(leftChunk);
+          recRightChunks.push(rightChunk);
+          recCaptured += leftChunk.length;
+          finishRecIfReady();
+        };
+
+        const stopStimulus = () => {
+          if (!activeStimulus) return;
+          const cur = activeStimulus;
+          activeStimulus = null;
+          try { cur.stop(); } catch (_) {}
+        };
+
+        try {
+          outCtx = await createAudioContextWithSink(ContextClass, outDeviceId);
+          await outCtx.resume();
+          const rawMaxOut = Number(outCtx.destination && outCtx.destination.maxChannelCount);
+          const maxOut = Number.isFinite(rawMaxOut) && rawMaxOut >= 1 ? rawMaxOut : 2;
+          if (maxOut < 2) {
+            throw makeLocalizedError(
+              "所选输出声卡仅为单声道（1 通道），请改用立体声输出设备。",
+              "Selected audio output is mono (1 channel); use a stereo output device."
+            );
+          }
+          if (outPairOffset + 2 > maxOut) {
+            throw makeLocalizedError(
+              `所选输出声卡仅开放 ${maxOut} 通道，无法使用 ${outPairOffset + 1}/${outPairOffset + 2}。`,
+              `Selected output device exposes only ${maxOut} channels; cannot use ${outPairOffset + 1}/${outPairOffset + 2}.`
+            );
+          }
+          outCtx.destination.channelCountMode = "explicit";
+          outCtx.destination.channelInterpretation = "discrete";
+          outCtx.destination.channelCount = Math.max(2, outPairOffset + 2);
+          const outMerger = outCtx.createChannelMerger(outCtx.destination.channelCount);
+          outMerger.connect(outCtx.destination);
+
+          const reqInCh = Math.max(2, inPairOffset + 2);
+          try {
+            inStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                deviceId: inDeviceId ? {exact: inDeviceId} : undefined,
+                channelCount: reqInCh > 2 ? {exact: Math.max(reqInCh, state.audioInChannels || reqInCh)} : {ideal: reqInCh},
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+              }
+            });
+          } catch (_) {
+            inStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                deviceId: inDeviceId ? {exact: inDeviceId} : undefined,
+                channelCount: {ideal: reqInCh},
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false
+              }
+            });
+          }
+          inCtx = await createAudioContextWithSink(ContextClass, {type: "none"});
+          await inCtx.resume();
+          const source = inCtx.createMediaStreamSource(inStream);
+          const tracks = typeof inStream.getAudioTracks === "function" ? inStream.getAudioTracks() : inStream.getTracks();
+          const trackSettings = tracks[0] && typeof tracks[0].getSettings === "function" ? tracks[0].getSettings() : null;
+          const trackCh = Number(trackSettings && trackSettings.channelCount);
+          const actualInCh = Number.isFinite(trackCh) && trackCh >= 1
+            ? trackCh
+            : (Number.isFinite(Number(source.channelCount)) && Number(source.channelCount) >= 1 ? Number(source.channelCount) : 2);
+          if (actualInCh < 2) {
+            throw makeLocalizedError(
+              "声卡输入当前仅为单声道（1 通道），请改用立体声线性输入或在系统设置中开启 2 通道。",
+              "Audio input is currently mono (1 channel). Use a stereo line input or enable 2 channels in OS audio settings."
+            );
+          }
+          if (inPairOffset + 2 > actualInCh) {
+            throw makeLocalizedError(
+              `浏览器从此输入声卡仅获取到 ${actualInCh} 通道，无法读取 ${inPairOffset + 1}/${inPairOffset + 2}；请将小羽输出接到 1/2 通道或在驱动中路由为独立立体声设备。`,
+              `Browser exposed only ${actualInCh} input channels; cannot read ${inPairOffset + 1}/${inPairOffset + 2}. Patch Wingie2 OUT to channels 1/2 or expose the pair as a stereo device.`
+            );
+          }
+          const splitter = inCtx.createChannelSplitter(actualInCh);
+          const inMerger = inCtx.createChannelMerger(2);
+          source.connect(splitter);
+          splitter.connect(inMerger, inPairOffset, 0);
+          splitter.connect(inMerger, inPairOffset + 1, 1);
+
+          let workletReady = false;
+          if (inCtx.audioWorklet && typeof inCtx.audioWorklet.addModule === "function" && typeof Blob === "function" && typeof URL.createObjectURL === "function") {
+            try {
+              workletUrl = URL.createObjectURL(new Blob([CAPTURE_WORKLET_SOURCE], {type: "application/javascript"}));
+              await inCtx.audioWorklet.addModule(workletUrl);
+              workletNode = new AudioWorkletNode(inCtx, "wpt-capture", {numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2});
+              workletNode.port.onmessage = (event) => {
+                if (event.data && event.data.left && event.data.right) {
+                  pushFrames(event.data.left, event.data.right);
+                }
+              };
+              inMerger.connect(workletNode);
+              workletReady = true;
+            } catch (_) {
+              workletReady = false;
+            } finally {
+              if (workletUrl) {
+                try { URL.revokeObjectURL(workletUrl); } catch (_) {}
+                workletUrl = null;
+              }
+            }
+          }
+          if (!workletReady) {
+            scriptNode = inCtx.createScriptProcessor(4096, 2, 2);
+            const silentSink = inCtx.createGain();
+            silentSink.gain.value = 0;
+            scriptNode.onaudioprocess = (event) => {
+              const l = new Float32Array(event.inputBuffer.getChannelData(0));
+              const r = new Float32Array(event.inputBuffer.numberOfChannels > 1 ? event.inputBuffer.getChannelData(1) : l);
+              pushFrames(l, r);
+            };
+            inMerger.connect(scriptNode);
+            scriptNode.connect(silentSink);
+            silentSink.connect(inCtx.destination);
+          }
+
+          const startContinuousSine = (freq, amp, channels = "LR") => {
+            stopStimulus();
+            const osc = outCtx.createOscillator();
+            osc.type = "sine";
+            osc.frequency.value = freq;
+            const gainL = outCtx.createGain();
+            const gainR = outCtx.createGain();
+            gainL.gain.value = (channels === "L" || channels === "LR") ? amp : 0;
+            gainR.gain.value = (channels === "R" || channels === "LR") ? amp : 0;
+            osc.connect(gainL);
+            osc.connect(gainR);
+            gainL.connect(outMerger, 0, outPairOffset);
+            gainR.connect(outMerger, 0, outPairOffset + 1);
+            osc.start();
+            activeStimulus = {
+              stop() {
+                try { osc.stop(); } catch (_) {}
+                try { osc.disconnect(); gainL.disconnect(); gainR.disconnect(); } catch (_) {}
+              }
+            };
+          };
+
+          const playNoiseBurst = (burstSec, amp) => {
+            stopStimulus();
+            const sr = outCtx.sampleRate;
+            const len = Math.max(64, Math.floor(sr * burstSec));
+            const buf = outCtx.createBuffer(2, len, sr);
+            const ch0 = buf.getChannelData(0);
+            const ch1 = buf.getChannelData(1);
+            let seed = 0x12345678;
+            const nextRand = () => {
+              seed = (seed * 1664525 + 1013904223) >>> 0;
+              return (seed / 0x80000000) - 1;
+            };
+            // 约 1.2 kHz 一阶低通塑形激励脉冲，使基波与低次谐波能量充足
+            const alpha = Math.min(0.95, (2 * Math.PI * 1200) / (sr + 2 * Math.PI * 1200));
+            let lp0 = 0;
+            let lp1 = 0;
+            for (let i = 0; i < len; i += 1) {
+              const env = Math.sin((Math.PI * i) / len);
+              lp0 += alpha * (nextRand() - lp0);
+              lp1 += alpha * (nextRand() - lp1);
+              ch0[i] = lp0 * amp * 2.2 * env;
+              ch1[i] = lp1 * amp * 2.2 * env;
+            }
+            const src = outCtx.createBufferSource();
+            src.buffer = buf;
+            const split = outCtx.createChannelSplitter(2);
+            src.connect(split);
+            split.connect(outMerger, 0, outPairOffset);
+            split.connect(outMerger, 1, outPairOffset + 1);
+            src.start();
+            activeStimulus = {
+              stop() {
+                try { src.stop(); } catch (_) {}
+                try { src.disconnect(); split.disconnect(); } catch (_) {}
+              }
+            };
+          };
+
+          const capture = (durationSec, signal = null) => {
+            return new Promise((resolve, reject) => {
+              if (signal && signal.aborted) {
+                reject(new Error("aborted"));
+                return;
+              }
+              recLeftChunks = [];
+              recRightChunks = [];
+              recCaptured = 0;
+              recTarget = Math.max(2048, Math.floor(inCtx.sampleRate * durationSec));
+              let settled = false;
+              const cleanup = () => {
+                recording = false;
+                recResolve = null;
+                if (timer) window.clearTimeout(timer);
+                if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+              };
+              const onAbort = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error("aborted"));
+              };
+              const timer = window.setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(makeLocalizedError("音频采集超时，请检查声卡输入是否正常工作。", "Audio capture timed out; check the audio input device."));
+              }, Math.round(durationSec * 1000) + 3000);
+              if (signal) signal.addEventListener("abort", onAbort, {once: true});
+              recResolve = (result) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(result);
+              };
+              recording = true;
+            });
+          };
+
+          return {
+            sampleRate: inCtx.sampleRate,
+            async runStimulusAndCapture(stimulus, durationSec, signal) {
+              if (signal && signal.aborted) throw new Error("aborted");
+              if (stimulus.type === "sine") startContinuousSine(stimulus.freq, stimulus.amp, stimulus.channels || "LR");
+              else if (stimulus.type === "burst") playNoiseBurst(stimulus.burstSec || 0.06, stimulus.amp || 0.45);
+              else stopStimulus();
+              try {
+                return await capture(durationSec, signal);
+              } finally {
+                stopStimulus();
+              }
+            },
+            startContinuousSine,
+            stopStimulus,
+            captureWindow: capture,
+            close() {
+              if (closePromise) return closePromise;
+              recording = false;
+              recResolve = null;
+              stopStimulus();
+              if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+              if (scriptNode) { try { scriptNode.disconnect(); } catch (_) {} scriptNode = null; }
+              const streamToStop = inStream;
+              inStream = null;
+              stopMediaStream(streamToStop);
+              const inToClose = inCtx;
+              const outToClose = outCtx;
+              inCtx = null;
+              outCtx = null;
+              closePromise = (async () => {
+                if (inToClose) { try { await inToClose.close(); } catch (_) {} }
+                if (outToClose) { try { await outToClose.close(); } catch (_) {} }
+              })();
+              return closePromise;
+            }
+          };
+        } catch (error) {
+          stopStimulus();
+          if (workletUrl) { try { URL.revokeObjectURL(workletUrl); } catch (_) {} }
+          stopMediaStream(inStream);
+          if (inCtx) { try { await inCtx.close(); } catch (_) {} }
+          if (outCtx) { try { await outCtx.close(); } catch (_) {} }
+          throw error;
+        }
+      }
+
+      // ---- automated test orchestrator ----
+
+      function checkAborted(abort) {
+        if (abort && abort.aborted) throw new Error("aborted");
+      }
+
+      async function sleepAbortable(ms, abort) {
+        if (abort && abort.aborted) throw new Error("aborted");
+        await new Promise((resolve, reject) => {
+          let done = false;
+          const onAbort = () => {
+            if (done) return;
+            done = true;
+            window.clearTimeout(timer);
+            reject(new Error("aborted"));
+          };
+          const timer = window.setTimeout(() => {
+            if (done) return;
+            done = true;
+            if (abort) abort.removeEventListener("abort", onAbort);
+            resolve();
+          }, ms);
+          if (abort) abort.addEventListener("abort", onAbort, {once: true});
+        });
+      }
+
+      function abortAutoTest() {
+        if (state.autoAbort) {
+          try { state.autoAbort.abort(); } catch (_) {}
+        }
+        if (state.autoSkipResolver) {
+          const r = state.autoSkipResolver;
+          state.autoSkipResolver = null;
+          r("abort");
+        }
+        if (state.autoBenchSession) {
+          const s = state.autoBenchSession;
+          state.autoBenchSession = null;
+          Promise.resolve(s.close()).catch(() => undefined);
+        }
+      }
+
+      async function setParamRam(target, name, value) {
+        await request("set_param", {target, name, value});
+      }
+
+      async function setBothAudioParams({mix = null, decay = null, volume = null, mode = null}) {
+        for (const side of ["left", "right"]) {
+          if (mode !== null) await setParamRam(side, "mode", mode);
+          if (mix !== null) await setParamRam(side, "mix", mix);
+          if (decay !== null) await setParamRam(side, "decay", decay);
+          if (volume !== null) await setParamRam(side, "volume", volume);
+        }
+      }
+
+      async function waitForSourceSwitch(targetSource, abort) {
+        state.autoWaitingSource = targetSource;
+        const prompt = targetSource === "mic"
+          ? copy("请将 Wingie2 音源开关拨到 MIC，页面检测到切换后自动开始双麦检验…", "Switch Wingie2 source to MIC — dual-mic test starts automatically once detected…")
+          : copy("双麦已测完，请将 Wingie2 音源开关拨到 LINE 自动继续测线路项…", "Mic check done. Switch Wingie2 source to LINE to continue line tests…");
+        const skipLabel = targetSource === "mic"
+          ? copy("跳过双麦", "Skip mic")
+          : copy("跳过线路", "Skip line");
+        setAutoPrompt(prompt, skipLabel);
+        renderControls();
+
+        let skipped = false;
+        const skipPromise = new Promise((resolve) => {
+          state.autoSkipResolver = (reason) => resolve(reason);
+        });
+
+        try {
+          while (true) {
+            checkAborted(abort);
+            const settings = await request("get_settings");
+            checkAborted(abort);
+            if (settings.source === targetSource) return "switched";
+            const race = await Promise.race([
+              skipPromise,
+              sleepAbortable(scaledMs(350), abort).then(() => "poll")
+            ]);
+            if (race === "skip") {
+              skipped = true;
+              return "skipped";
+            }
+            if (race === "abort") throw new Error("aborted");
+          }
+        } finally {
+          state.autoSkipResolver = null;
+          state.autoWaitingSource = null;
+          setAutoPrompt(null);
+          renderControls();
+          if (skipped) appendLog(`用户跳过切换到 ${targetSource.toUpperCase()}`);
+        }
+      }
+
+      async function runMidiStep(settings, abort) {
+        const output = selectedMidiOutput();
+        if (!output) {
+          setStep("midi", "skip", copy("已跳过", "Skipped"), copy("未选择 MIDI 输出设备", "No MIDI output selected"));
+          return {status: "skip", leftHz: null, rightHz: null};
+        }
+        setStep("midi", "running", copy("检测中…", "Running…"), copy("发送左右声道测试音符…", "Sending L/R test notes…"));
+        localStorage.setItem("wpt-midi-device", output.id);
+
+        const chL = Math.max(1, Math.min(16, Number(settings.shared && settings.shared.midi && settings.shared.midi.left) || 1));
+        const chR = Math.max(1, Math.min(16, Number(settings.shared && settings.shared.midi && settings.shared.midi.right) || 2));
+        const chBoth = Math.max(1, Math.min(16, Number(settings.shared && settings.shared.midi && settings.shared.midi.both) || 3));
+        const statusOnL = 0x90 | ((chL - 1) & 0x0f);
+        const statusOffL = 0x80 | ((chL - 1) & 0x0f);
+        const statusOnR = 0x90 | ((chR - 1) & 0x0f);
+        const statusOffR = 0x80 | ((chR - 1) & 0x0f);
+
+        await setBothAudioParams({mode: 1});
+        const before = await request("get_controls");
+        const baselineRx = Number(before.midi_rx) || 0;
+        const expectedMsgs = (MIDI_LEFT_SEQUENCE.length + MIDI_RIGHT_SEQUENCE.length) * 2;
+        const gap = scaledMs(MIDI_SEND_GAP_MS);
+
+        const sendSeq = async (statusOn, statusOff, seq) => {
+          for (const pitch of seq) {
+            checkAborted(abort);
+            output.send([statusOn, pitch, 100]);
+            await sleepAbortable(gap, abort);
+            output.send([statusOff, pitch, 0]);
+            await sleepAbortable(gap, abort);
+          }
+        };
+        // 若 midi.both 与右通道重合，先发右通道再发左通道，避免 both 的 polyFlip 覆盖左音高
+        const rightFirst = chL !== chR && chBoth === chR;
+        if (rightFirst) {
+          await sendSeq(statusOnR, statusOffR, MIDI_RIGHT_SEQUENCE);
+          await sendSeq(statusOnL, statusOffL, MIDI_LEFT_SEQUENCE);
+        } else {
+          await sendSeq(statusOnL, statusOffL, MIDI_LEFT_SEQUENCE);
+          await sendSeq(statusOnR, statusOffR, MIDI_RIGHT_SEQUENCE);
+        }
+
+        const deadline = Date.now() + Math.max(1200, scaledMs(3000));
+        let received = 0;
+        let noteL = null;
+        let noteR = null;
+        const expectedNoteL = chL === chR ? MIDI_TARGET_RIGHT : MIDI_TARGET_LEFT;
+        const expectedNoteR = MIDI_TARGET_RIGHT;
+
+        while (Date.now() < deadline) {
+          checkAborted(abort);
+          const snap = await request("get_controls");
+          checkAborted(abort);
+          state.midiRx = Number(snap.midi_rx) || 0;
+          state.notes = snap.note || state.notes;
+          received = Math.max(0, state.midiRx - baselineRx);
+          noteL = snap.note && Number.isInteger(snap.note.left) ? snap.note.left : null;
+          noteR = snap.note && Number.isInteger(snap.note.right) ? snap.note.right : null;
+          if (received >= expectedMsgs - MIDI_SEND_ACCEPT_LOSS && noteL === expectedNoteL && noteR === expectedNoteR) {
+            break;
+          }
+          await sleepAbortable(scaledMs(120), abort);
+        }
+
+        const rxOk = received >= expectedMsgs - MIDI_SEND_ACCEPT_LOSS;
+        const pitchOk = noteL === expectedNoteL && noteR === expectedNoteR;
+        if (rxOk && pitchOk) {
+          const detail = copy(
+            `收到 ${received}/${expectedMsgs} 条（CH${chL}/${chR}）· 左 ${noteName(noteL)} / 右 ${noteName(noteR)}`,
+            `Received ${received}/${expectedMsgs} (CH${chL}/${chR}) · L ${noteName(noteL)} / R ${noteName(noteR)}`
+          );
+          setStep("midi", "pass", copy("通过", "Pass"), detail);
+          appendLog(`MIDI 检测通过：${detail.zh}`);
+          return {status: "pass", expectedNoteL, expectedNoteR, chL, chR};
+        }
+
+        const reason = !rxOk
+          ? copy(
+              `仅收到 ${received}/${expectedMsgs} 条（CH${chL}/${chR}）· 检查 TRS 线、设备选择或光耦 U2`,
+              `Only ${received}/${expectedMsgs} received (CH${chL}/${chR}) · Check TRS cable, MIDI output, or optocoupler U2`
+            )
+          : copy(
+              `收到 ${received}/${expectedMsgs} 条但音高不符（左 ${noteName(noteL)} / 右 ${noteName(noteR)}，预期 ${noteName(expectedNoteL)}/${noteName(expectedNoteR)}）`,
+              `Received ${received}/${expectedMsgs} but pitch mismatch (L ${noteName(noteL)} / R ${noteName(noteR)}, expected ${noteName(expectedNoteL)}/${noteName(expectedNoteR)})`
+            );
+        setStep("midi", "fail", copy("失败", "Fail"), reason);
+        appendLog(`MIDI 检测失败：${reason.zh}`);
+        return {status: "fail", leftHz: null, rightHz: null, chL, chR};
+      }
+
+      async function runIdleStep(session, abort) {
+        setStep("idle", "running", copy("检测中…", "Running…"), copy("静音并采集底噪与低频…", "Muting output and sampling noise/LF…"));
+        await setBothAudioParams({mix: 0, decay: 0.1, volume: 0});
+        await sleepAbortable(scaledMs(450), abort);
+        const cap = await session.runStimulusAndCapture({type: "none"}, 1.5, abort);
+        const l = sliceChannel(cap.left, cap.sampleRate, 0.2);
+        const r = sliceChannel(cap.right, cap.sampleRate, 0.2);
+        const m = analyzeNoisePair(l, r, cap.sampleRate);
+        if (!m.valid) {
+          const invalidDetail = copy("采集样本不足，无法分析静音底噪", "Insufficient audio samples for idle noise analysis");
+          setStep("idle", "fail", copy("失败", "Fail"), invalidDetail);
+          return {status: "fail", idleRmsDb: 0, metrics: m};
+        }
+        const maxRms = Math.max(m.rmsL, m.rmsR);
+        const maxLf = Math.max(m.lfL, m.lfR);
+        const maxHum = Math.max(m.humL, m.humR);
+        const maxPop = Math.max(m.popL, m.popR);
+        const maxDc = Math.max(Math.abs(m.dcL), Math.abs(m.dcR));
+        const delta = Math.abs(m.rmsL - m.rmsR);
+
+        const issuesZh = [];
+        const issuesEn = [];
+        if (maxRms > THRESHOLDS.idleMaxDb) {
+          issuesZh.push("底噪偏高");
+          issuesEn.push("high noise floor");
+        }
+        if (delta > THRESHOLDS.idleMaxDeltaDb) {
+          issuesZh.push(`左右底噪不对称(${delta.toFixed(1)}dB)`);
+          issuesEn.push(`L/R noise asymmetric (${delta.toFixed(1)}dB)`);
+        }
+        if (maxLf > THRESHOLDS.idleMaxLfDb) {
+          issuesZh.push("低频杂音超标");
+          issuesEn.push("excess LF noise");
+        }
+        if (maxHum > THRESHOLDS.idleMaxHumDb) {
+          issuesZh.push("工频哼声明显");
+          issuesEn.push("50/60Hz hum");
+        }
+        if (maxPop >= THRESHOLDS.idleMaxPopPeak) {
+          issuesZh.push("存在爆音脉冲");
+          issuesEn.push("click/pop spikes");
+        }
+        if (maxDc >= THRESHOLDS.maxDcOffset) {
+          issuesZh.push("直流偏置异常");
+          issuesEn.push("DC offset");
+        }
+
+        const metricsZh = `L ${m.rmsL.toFixed(1)} / R ${m.rmsR.toFixed(1)} dBFS · 2-240Hz ${maxLf.toFixed(1)} dB · 50/60Hz ${maxHum.toFixed(1)} dB`;
+        const metricsEn = `L ${m.rmsL.toFixed(1)} / R ${m.rmsR.toFixed(1)} dBFS · 2-240Hz ${maxLf.toFixed(1)} dB · 50/60Hz ${maxHum.toFixed(1)} dB`;
+
+        if (issuesZh.length === 0) {
+          setStep("idle", "pass", copy("通过", "Pass"), copy(metricsZh, metricsEn));
+          appendLog(`静音底噪通过：${metricsZh}`);
+          return {status: "pass", idleRmsDb: maxRms, metrics: m};
+        }
+        const failDetail = copy(`${metricsZh} · 异常：${issuesZh.join("、")}`, `${metricsEn} · Issues: ${issuesEn.join(", ")}`);
+        setStep("idle", "fail", copy("失败", "Fail"), failDetail);
+        appendLog(`静音底噪失败：${failDetail.zh}`);
+        return {status: "fail", idleRmsDb: maxRms, metrics: m};
+      }
+
+      async function calibrateProbeLevel(session, abort) {
+        const candidates = [0.35, 0.15, 0.06];
+        let lastProbe = null;
+        for (const amp of candidates) {
+          checkAborted(abort);
+          const cap = await session.runStimulusAndCapture({type: "sine", freq: DRY_TEST_HZ, amp, channels: "LR"}, 0.45, abort);
+          const l = sliceChannel(cap.left, cap.sampleRate, 0.1);
+          const r = sliceChannel(cap.right, cap.sampleRate, 0.1);
+          const pk = Math.max(channelPeak(l), channelPeak(r));
+          const rmsL = channelRmsDb(l);
+          const rmsR = channelRmsDb(r);
+          lastProbe = {amp, pk, rmsL, rmsR, maxRms: Math.max(rmsL, rmsR)};
+          if (pk < THRESHOLDS.clipPeak) return {ok: true, ...lastProbe};
+        }
+        return {ok: false, reason: "clipping", ...lastProbe};
+      }
+
+      async function runLineStep(session, connectedV4, idleResult, abort) {
+        setStep("line", "running", copy("检测中…", "Running…"), copy("试探电平并扫描 L/R 平衡、隔离度、THD、100Hz…", "Probing level & measuring L/R match, isolation, THD, 100Hz…"));
+        if (connectedV4) {
+          await setBothAudioParams({mix: 0, decay: 0.1, volume: 1.0});
+          await sleepAbortable(scaledMs(300), abort);
+        }
+
+        const probe = await calibrateProbeLevel(session, abort);
+        if (!probe.ok) {
+          const detail = copy(
+            `声卡输入削波（峰值 ${probe.pk.toFixed(2)}），请调小声卡输入增益或输出音量后重试`,
+            `Audio input clipping (peak ${probe.pk.toFixed(2)}). Lower interface input gain or output level and retry`
+          );
+          setStep("line", "fail", copy("削波", "Clipped"), detail);
+          appendLog(`线路干声中止：${detail.zh}`);
+          return {status: "fail", abortRestLine: true, probeAmp: probe.amp, refDryDb: probe.maxRms};
+        }
+        if (probe.maxRms < THRESHOLDS.minSignalDb) {
+          const detail = copy(
+            `未检测到有效音频（L ${probe.rmsL.toFixed(1)} / R ${probe.rmsR.toFixed(1)} dBFS）· 检查 LINE 输入/输出线、声卡通道、推杆位置或板载 1.8V(U11)`,
+            `No audio signal detected (L ${probe.rmsL.toFixed(1)} / R ${probe.rmsR.toFixed(1)} dBFS) · Check cables, channel pair, faders, or 1.8V rail (U11)`
+          );
+          setStep("line", "fail", copy("无信号", "No signal"), detail);
+          appendLog(`线路干声失败：${detail.zh}`);
+          return {status: "fail", abortRestLine: true, probeAmp: probe.amp, refDryDb: probe.maxRms};
+        }
+
+        const amp = probe.amp;
+        const dur = 1.1;
+        const skip = 0.22;
+
+        const capL = await session.runStimulusAndCapture({type: "sine", freq: DRY_TEST_HZ, amp, channels: "L"}, dur, abort);
+        const lL = analyzeToneChannel(sliceChannel(capL.left, capL.sampleRate, skip), capL.sampleRate, DRY_TEST_HZ);
+        const lR = analyzeToneChannel(sliceChannel(capL.right, capL.sampleRate, skip), capL.sampleRate, DRY_TEST_HZ);
+
+        const capR = await session.runStimulusAndCapture({type: "sine", freq: DRY_TEST_HZ, amp, channels: "R"}, dur, abort);
+        const rL = analyzeToneChannel(sliceChannel(capR.left, capR.sampleRate, skip), capR.sampleRate, DRY_TEST_HZ);
+        const rR = analyzeToneChannel(sliceChannel(capR.right, capR.sampleRate, skip), capR.sampleRate, DRY_TEST_HZ);
+
+        const capLf = await session.runStimulusAndCapture({type: "sine", freq: LF_TEST_HZ, amp, channels: "LR"}, dur, abort);
+        const lfL = analyzeToneChannel(sliceChannel(capLf.left, capLf.sampleRate, skip), capLf.sampleRate, LF_TEST_HZ);
+        const lfR = analyzeToneChannel(sliceChannel(capLf.right, capLf.sampleRate, skip), capLf.sampleRate, LF_TEST_HZ);
+
+        if (!lL.valid || !lR.valid || !rL.valid || !rR.valid || !lfL.valid || !lfR.valid) {
+          const invalidDetail = copy("采集样本不足，无法完成线路干声分析", "Insufficient audio samples for line dry analysis");
+          setStep("line", "fail", copy("失败", "Fail"), invalidDetail);
+          return {status: "fail", abortRestLine: true, probeAmp: amp, refDryDb: probe.maxRms};
+        }
+
+        const deltaDb = Math.abs(lL.f0Db - rR.f0Db);
+        const isoLR = lL.f0Db - lR.f0Db;
+        const isoRL = rR.f0Db - rL.f0Db;
+        const minIso = Math.min(isoLR, isoRL);
+        const maxThd = Math.max(lL.thdPct, rR.thdPct);
+        const rollL = lfL.f0Db - lL.f0Db;
+        const rollR = lfR.f0Db - rR.f0Db;
+        const worstRoll = Math.abs(rollL) > Math.abs(rollR) ? rollL : rollR;
+        const lfDelta = Math.abs(lfL.f0Db - lfR.f0Db);
+        const refDryDb = Math.max(lL.f0Db, rR.f0Db);
+
+        const issuesZh = [];
+        const issuesEn = [];
+        if (lL.f0Db < THRESHOLDS.lineMinToneDb) {
+          issuesZh.push("左声道无输出（查线或 U9/R36）");
+          issuesEn.push("Left dead (check cable or U9/R36)");
+        }
+        if (rR.f0Db < THRESHOLDS.lineMinToneDb) {
+          issuesZh.push("右声道无输出（查线或 U9/R37）");
+          issuesEn.push("Right dead (check cable or U9/R37)");
+        }
+        if (lL.f0Db >= THRESHOLDS.lineMinToneDb && rR.f0Db >= THRESHOLDS.lineMinToneDb) {
+          if (deltaDb > THRESHOLDS.lineMaxDeltaDb) {
+            issuesZh.push(`左右不平衡(${deltaDb.toFixed(2)}dB)`);
+            issuesEn.push(`L/R imbalance (${deltaDb.toFixed(2)}dB)`);
+          }
+          if (minIso < THRESHOLDS.lineMinIsolationDb) {
+            issuesZh.push(`立体声隔离不足(${minIso.toFixed(1)}dB，查串音/短接)`);
+            issuesEn.push(`low isolation (${minIso.toFixed(1)}dB, check crosstalk)`);
+          }
+          if (maxThd > THRESHOLDS.lineMaxThdPct) {
+            issuesZh.push(`失真偏高(${maxThd.toFixed(3)}%)`);
+            issuesEn.push(`high THD (${maxThd.toFixed(3)}%)`);
+          }
+          if (Math.abs(worstRoll) > THRESHOLDS.lfMaxRolloffDb || lfDelta > THRESHOLDS.lfMaxDeltaDb) {
+            issuesZh.push(`100Hz 低频异常(${worstRoll >= 0 ? "+" : ""}${worstRoll.toFixed(1)}dB，查 C19/C20)`);
+            issuesEn.push(`100Hz LF roll-off (${worstRoll >= 0 ? "+" : ""}${worstRoll.toFixed(1)}dB, check C19/C20)`);
+          }
+        }
+        if (idleResult && idleResult.status === "pass" && (refDryDb - idleResult.idleRmsDb) < THRESHOLDS.idleMinSnrDb) {
+          const snr = refDryDb - idleResult.idleRmsDb;
+          setStep("idle", "fail", copy("失败", "Fail"), copy(
+            `动态范围不足（SNR ${snr.toFixed(1)} dB < ${THRESHOLDS.idleMinSnrDb} dB）`,
+            `Dynamic range too low (SNR ${snr.toFixed(1)} dB < ${THRESHOLDS.idleMinSnrDb} dB)`
+          ));
+          idleResult.status = "fail";
+        }
+
+        const metricsZh = `L ${lL.f0Db.toFixed(1)} / R ${rR.f0Db.toFixed(1)} dB（差 ${deltaDb.toFixed(2)} dB）· 隔离 ${minIso.toFixed(1)} dB · THD ${maxThd.toFixed(3)}% · 100Hz ${worstRoll >= 0 ? "+" : ""}${worstRoll.toFixed(1)} dB`;
+        const metricsEn = `L ${lL.f0Db.toFixed(1)} / R ${rR.f0Db.toFixed(1)} dB (Δ ${deltaDb.toFixed(2)} dB) · Iso ${minIso.toFixed(1)} dB · THD ${maxThd.toFixed(3)}% · 100Hz ${worstRoll >= 0 ? "+" : ""}${worstRoll.toFixed(1)} dB`;
+
+        if (issuesZh.length === 0) {
+          setStep("line", "pass", copy("通过", "Pass"), copy(metricsZh, metricsEn));
+          appendLog(`线路干声通过：${metricsZh}`);
+          return {status: "pass", abortRestLine: false, probeAmp: amp, refDryDb};
+        }
+        const failDetail = copy(`${metricsZh} · 异常：${issuesZh.join("、")}`, `${metricsEn} · Issues: ${issuesEn.join(", ")}`);
+        setStep("line", "fail", copy("失败", "Fail"), failDetail);
+        appendLog(`线路干声失败：${failDetail.zh}`);
+        return {status: "fail", abortRestLine: false, probeAmp: amp, refDryDb};
+      }
+
+      async function runWetStep(session, midiResult, origSettings, idleRmsDb, probeAmp, abort) {
+        setStep("wet", "running", copy("检测中…", "Running…"), copy("切至湿声 String 模式并激励共鸣器…", "Switching to wet String mode & pinging resonator…"));
+        await setBothAudioParams({mode: 1, mix: 1.0, decay: 5.0, volume: 1.0});
+        await sleepAbortable(scaledMs(250), abort);
+
+        // 始终向固件读取当前真实基频（兼容任意用户自定义调律与 A3 基准，不覆写 tuning 避免破坏 Cave 音色）
+        let targetLeftHz = null;
+        let targetRightHz = null;
+        try {
+          const st = await request("status");
+          checkAborted(abort);
+          if (st.fundamental_hz && Number(st.fundamental_hz.left) > 20 && Number(st.fundamental_hz.right) > 20) {
+            targetLeftHz = Number(st.fundamental_hz.left);
+            targetRightHz = Number(st.fundamental_hz.right);
+          }
+        } catch (err) {
+          if ((err && err.message === "aborted") || (abort && abort.aborted)) throw new Error("aborted");
+        }
+        if ((targetLeftHz === null || targetRightHz === null) && midiResult && midiResult.status === "pass") {
+          const a3 = Number(origSettings && origSettings.shared && origSettings.shared.a3_hz) || 440;
+          targetLeftHz = midiNoteToHz(midiResult.expectedNoteL, a3);
+          targetRightHz = midiNoteToHz(midiResult.expectedNoteR, a3);
+        }
+
+        const burstAmp = Math.min(0.6, Math.max(0.15, (probeAmp || 0.35) * 1.4));
+        const cap = await session.runStimulusAndCapture(
+          {type: "burst", burstSec: 0.06, amp: burstAmp},
+          1.35,
+          abort
+        );
+        const tailL = sliceChannel(cap.left, cap.sampleRate, 0.2, 1.05);
+        const tailR = sliceChannel(cap.right, cap.sampleRate, 0.2, 1.05);
+        const peakL = dominantPeakHz(tailL, cap.sampleRate, 60, 2200);
+        const peakR = dominantPeakHz(tailR, cap.sampleRate, 60, 2200);
+        if (!peakL.valid || !peakR.valid) {
+          setStep("wet", "fail", copy("失败", "Fail"), copy("采集样本不足，无法分析湿声共鸣", "Insufficient audio samples for wet resonator analysis"));
+          return {status: "fail"};
+        }
+        const minTailDb = Math.max(THRESHOLDS.wetMinTailDb, (Number.isFinite(idleRmsDb) ? idleRmsDb : -95) + THRESHOLDS.wetMinSnrAboveIdleDb);
+
+        const issuesZh = [];
+        const issuesEn = [];
+        if (peakL.rmsDb < minTailDb) {
+          issuesZh.push("左声道无共鸣尾音");
+          issuesEn.push("no Left resonator tail");
+        }
+        if (peakR.rmsDb < minTailDb) {
+          issuesZh.push("右声道无共鸣尾音");
+          issuesEn.push("no Right resonator tail");
+        }
+        if (targetLeftHz && peakL.rmsDb >= minTailDb && !matchesHarmonic(peakL.hz, targetLeftHz)) {
+          issuesZh.push(`左音高偏离(${peakL.hz.toFixed(1)}Hz，预期 ${targetLeftHz.toFixed(1)}Hz)`);
+          issuesEn.push(`L pitch off (${peakL.hz.toFixed(1)}Hz vs ${targetLeftHz.toFixed(1)}Hz)`);
+        }
+        if (targetRightHz && peakR.rmsDb >= minTailDb && !matchesHarmonic(peakR.hz, targetRightHz)) {
+          issuesZh.push(`右音高偏离(${peakR.hz.toFixed(1)}Hz，预期 ${targetRightHz.toFixed(1)}Hz)`);
+          issuesEn.push(`R pitch off (${peakR.hz.toFixed(1)}Hz vs ${targetRightHz.toFixed(1)}Hz)`);
+        }
+
+        const metricsZh = `左 ${peakL.hz.toFixed(1)} Hz (${peakL.rmsDb.toFixed(1)} dBFS) · 右 ${peakR.hz.toFixed(1)} Hz (${peakR.rmsDb.toFixed(1)} dBFS)`;
+        const metricsEn = `L ${peakL.hz.toFixed(1)} Hz (${peakL.rmsDb.toFixed(1)} dBFS) · R ${peakR.hz.toFixed(1)} Hz (${peakR.rmsDb.toFixed(1)} dBFS)`;
+        if (issuesZh.length === 0) {
+          setStep("wet", "pass", copy("通过", "Pass"), copy(metricsZh, metricsEn));
+          appendLog(`湿声共鸣通过：${metricsZh}`);
+          return {status: "pass"};
+        }
+        const failDetail = copy(`${metricsZh} · 异常：${issuesZh.join("、")}`, `${metricsEn} · Issues: ${issuesEn.join(", ")}`);
+        setStep("wet", "fail", copy("失败", "Fail"), failDetail);
+        appendLog(`湿声共鸣失败：${failDetail.zh}`);
+        return {status: "fail"};
+      }
+
+      async function runSoakStep(session, connectedV4, probeAmp, longSoak, abort) {
+        const seconds = longSoak ? SOAK_LONG_SECONDS : SOAK_SHORT_SECONDS;
+        setStep("soak", "running", copy("拷机中…", "Soaking…"), copy(`准备 ${seconds}s 立体声大电平拷机…`, `Starting ${seconds}s high-level stereo soak…`));
+        if (connectedV4) {
+          await setBothAudioParams({mix: 0, decay: 0.1, volume: 1.0});
+          await sleepAbortable(scaledMs(250), abort);
+        }
+
+        const soakAmp = Math.min(0.5, (probeAmp || 0.35) * 1.15);
+        session.startContinuousSine(SOAK_TEST_HZ, soakAmp, "LR");
+        let baseL = null;
+        let baseR = null;
+        let maxDrift = 0;
+        let dropoutInfo = null;
+        let lastL = -120;
+        let lastR = -120;
+
+        try {
+          await sleepAbortable(scaledMs(250), abort);
+          for (let sec = 1; sec <= seconds; sec += 1) {
+            checkAborted(abort);
+            const cap = await session.captureWindow(1.0, abort);
+            const rmsL = channelRmsDb(cap.left);
+            const rmsR = channelRmsDb(cap.right);
+            lastL = rmsL;
+            lastR = rmsR;
+            if (baseL === null) {
+              baseL = rmsL;
+              baseR = rmsR;
+            }
+            const driftL = Math.abs(rmsL - baseL);
+            const driftR = Math.abs(rmsR - baseR);
+            maxDrift = Math.max(maxDrift, driftL, driftR);
+
+            setStep("soak", "running", copy(`${sec}/${seconds}s`, `${sec}/${seconds}s`), copy(
+              `第 ${sec}/${seconds}s · L ${rmsL.toFixed(1)} / R ${rmsR.toFixed(1)} dBFS · 漂移 ${maxDrift.toFixed(2)} dB`,
+              `Sec ${sec}/${seconds} · L ${rmsL.toFixed(1)} / R ${rmsR.toFixed(1)} dBFS · Drift ${maxDrift.toFixed(2)} dB`
+            ));
+
+            const droppedL = rmsL < THRESHOLDS.soakMinDb || (baseL - rmsL) > THRESHOLDS.soakDropoutDb;
+            const droppedR = rmsR < THRESHOLDS.soakMinDb || (baseR - rmsR) > THRESHOLDS.soakDropoutDb;
+            if (droppedL || droppedR) {
+              dropoutInfo = {sec, rmsL, rmsR, droppedL, droppedR};
+              break;
+            }
+          }
+        } finally {
+          session.stopStimulus();
+        }
+
+        if (dropoutInfo) {
+          const chTag = dropoutInfo.droppedL && dropoutInfo.droppedR ? "双声道" : (dropoutInfo.droppedL ? "左声道" : "右声道");
+          const chTagEn = dropoutInfo.droppedL && dropoutInfo.droppedR ? "both channels" : (dropoutInfo.droppedL ? "Left" : "Right");
+          const detail = copy(
+            `第 ${dropoutInfo.sec}s ${chTag}断声（L ${dropoutInfo.rmsL.toFixed(1)} / R ${dropoutInfo.rmsR.toFixed(1)} dBFS）· 排查 U9/U11 过热保护`,
+            `Dropout on ${chTagEn} at ${dropoutInfo.sec}s (L ${dropoutInfo.rmsL.toFixed(1)} / R ${dropoutInfo.rmsR.toFixed(1)} dBFS) · Check U9/U11 thermal shutdown`
+          );
+          setStep("soak", "fail", copy("断声", "Dropout"), detail);
+          appendLog(`拷机失败：${detail.zh}`);
+          return {status: "fail"};
+        }
+        if (maxDrift > THRESHOLDS.soakMaxDriftDb) {
+          const detail = copy(
+            `${seconds}s 电平漂移过大（${maxDrift.toFixed(2)} dB > ${THRESHOLDS.soakMaxDriftDb} dB）· 排查供电或运放温漂`,
+            `Level drifted ${maxDrift.toFixed(2)} dB over ${seconds}s (> ${THRESHOLDS.soakMaxDriftDb} dB)`
+          );
+          setStep("soak", "fail", copy("不稳定", "Unstable"), detail);
+          appendLog(`拷机失败：${detail.zh}`);
+          return {status: "fail"};
+        }
+        const passDetail = copy(
+          `${seconds}/${seconds}s 稳定 · L ${lastL.toFixed(1)} / R ${lastR.toFixed(1)} dBFS · 最大漂移 ${maxDrift.toFixed(2)} dB`,
+          `${seconds}/${seconds}s stable · L ${lastL.toFixed(1)} / R ${lastR.toFixed(1)} dBFS · Max drift ${maxDrift.toFixed(2)} dB`
+        );
+        setStep("soak", "pass", copy("通过", "Pass"), passDetail);
+        appendLog(`拷机通过：${passDetail.zh}`);
+        return {status: "pass"};
+      }
+
+      async function runMicStep(session, idleRmsDb, abort) {
+        setStep("mic", "running", copy("采集中…", "Sampling…"), copy("切至干声采集 2.5s 双麦克风信号…", "Capturing 2.5s raw dry microphone signal…"));
+        await setBothAudioParams({mix: 0, decay: 0.1, volume: 1.0});
+        await sleepAbortable(scaledMs(450), abort);
+        const cap = await session.runStimulusAndCapture({type: "none"}, 2.5, abort);
+        const l = sliceChannel(cap.left, cap.sampleRate, 0.25);
+        const r = sliceChannel(cap.right, cap.sampleRate, 0.25);
+        const m = analyzeNoisePair(l, r, cap.sampleRate);
+        if (!m.valid) {
+          setStep("mic", "fail", copy("失败", "Fail"), copy("采集样本不足，无法分析双麦克风信号", "Insufficient audio samples for microphone analysis"));
+          return {status: "fail"};
+        }
+        const delta = Math.abs(m.rmsL - m.rmsR);
+        const lfDelta = Math.abs(m.lfL - m.lfR);
+        const maxLf = Math.max(m.lfL, m.lfR);
+        const maxPop = Math.max(m.popL, m.popR);
+        const maxDc = Math.max(Math.abs(m.dcL), Math.abs(m.dcR));
+
+        const issuesZh = [];
+        const issuesEn = [];
+        if (m.rmsL < THRESHOLDS.micMinDb) {
+          issuesZh.push("左麦 MIC1 无信号或偏弱");
+          issuesEn.push("MIC1 (Left) dead/weak");
+        }
+        if (m.rmsR < THRESHOLDS.micMinDb) {
+          issuesZh.push("右麦 MIC2 无信号或偏弱");
+          issuesEn.push("MIC2 (Right) dead/weak");
+        }
+        if (Number.isFinite(idleRmsDb) && Math.min(m.rmsL, m.rmsR) < idleRmsDb + 4.0 && Math.min(m.rmsL, m.rmsR) < -72) {
+          issuesZh.push("麦克风信号未高于静音底噪");
+          issuesEn.push("mic signal not above idle floor");
+        }
+        if (delta > THRESHOLDS.micMaxDeltaDb) {
+          issuesZh.push(`双麦电平差过大(${delta.toFixed(1)}dB，查 MIC1/MIC2 声孔或偏置)`);
+          issuesEn.push(`mic imbalance (${delta.toFixed(1)}dB, check MIC1/MIC2 or bias)`);
+        }
+        if (lfDelta > THRESHOLDS.micMaxLfDeltaDb) {
+          issuesZh.push(`单侧低频杂音(${lfDelta.toFixed(1)}dB 差，查 MIC1/MIC2/C8/C10)`);
+          issuesEn.push(`single-side LF rumble (${lfDelta.toFixed(1)}dB delta, check MIC/C8/C10)`);
+        }
+        if (maxLf > THRESHOLDS.micCorrSignalGateDb && m.lfCorr < THRESHOLDS.micMinCorr) {
+          issuesZh.push(`双麦低频相关性过低(${m.lfCorr >= 0 ? "+" : ""}${m.lfCorr.toFixed(2)}，疑单麦自生风声/杂音)`);
+          issuesEn.push(`low LF correlation (${m.lfCorr >= 0 ? "+" : ""}${m.lfCorr.toFixed(2)}, possible faulty mic rumble)`);
+        }
+        if (maxDc >= THRESHOLDS.maxDcOffset) {
+          issuesZh.push("直流偏置异常");
+          issuesEn.push("DC offset");
+        }
+        if (maxPop >= THRESHOLDS.micMaxPopPeak) {
+          issuesZh.push("存在大爆音脉冲");
+          issuesEn.push("pop spikes");
+        }
+
+        const metricsZh = `L ${m.rmsL.toFixed(1)} / R ${m.rmsR.toFixed(1)} dBFS（差 ${delta.toFixed(1)} dB）· 2-240Hz ${maxLf.toFixed(1)} dB · 相关 ${m.lfCorr >= 0 ? "+" : ""}${m.lfCorr.toFixed(2)}`;
+        const metricsEn = `L ${m.rmsL.toFixed(1)} / R ${m.rmsR.toFixed(1)} dBFS (Δ ${delta.toFixed(1)} dB) · 2-240Hz ${maxLf.toFixed(1)} dB · Corr ${m.lfCorr >= 0 ? "+" : ""}${m.lfCorr.toFixed(2)}`;
+        if (issuesZh.length === 0) {
+          setStep("mic", "pass", copy("通过", "Pass"), copy(metricsZh, metricsEn));
+          appendLog(`双麦克风通过：${metricsZh}`);
+          return {status: "pass"};
+        }
+        const failDetail = copy(`${metricsZh} · 异常：${issuesZh.join("、")}`, `${metricsEn} · Issues: ${issuesEn.join(", ")}`);
+        setStep("mic", "fail", copy("失败", "Fail"), failDetail);
+        appendLog(`双麦克风失败：${failDetail.zh}`);
+        return {status: "fail"};
+      }
+
+      async function restoreOriginalSettings(orig, overrides) {
+        if (!state.connected || state.disconnecting || !orig) return;
+        try {
+          for (const side of ["left", "right"]) {
+            const ch = orig[side];
+            if (!ch) continue;
+            if (Number.isInteger(ch.mode)) await setParamRam(side, "mode", ch.mode);
+            if (Number.isFinite(ch.mix)) await setParamRam(side, "mix", ch.mix);
+            if (Number.isFinite(ch.decay)) await setParamRam(side, "decay", ch.decay);
+            if (Number.isFinite(ch.volume)) await setParamRam(side, "volume", ch.volume);
+          }
+          if (overrides.mpeChanged) await setParamRam("shared", "mpe_enabled", orig.shared.mpe_enabled ? 1 : 0);
+          if (overrides.monoChanged) await setParamRam("shared", "line_input_mono", orig.shared.line_input_mono ? 1 : 0);
+          if (overrides.preClipChanged) await setParamRam("shared", "pre_clip_gain", orig.shared.pre_clip_gain);
+          if (overrides.postClipChanged) await setParamRam("shared", "post_clip_gain", orig.shared.post_clip_gain);
+        } catch (err) {
+          appendLog(`恢复原参数未完全成功：${err.message || err}`);
+        }
+      }
+
+      async function runAutoTest() {
+        if (state.autoRunning || state.busy) return;
+        const outDev = selectedAudioOutput();
+        const inDev = selectedAudioInput();
+        const midiDev = selectedMidiOutput();
+        let connectedV4 = state.connected && state.protocolSupported;
+        const hasAudioPair = Boolean(outDev && inDev);
+
+        if (!hasAudioPair && !(connectedV4 && midiDev)) {
+          showAlert(copy("请先点击“加载 / 刷新设备”并选好声卡输出与输入（或已连串口时至少选好 MIDI 输出）。", "Click “Load / refresh devices” and select audio output & input first (or at least MIDI output when connected)."), "warning");
           return;
         }
-        try {
-          localStorage.setItem("wpt-audio-device", device.deviceId);
-          const ContextClass = window.AudioContext || window.webkitAudioContext;
-          if (!ContextClass) {
-            showAlert(copy("当前浏览器不支持 Web Audio。请使用最新版桌面 Chrome 或 Edge。", "This browser does not support Web Audio. Use the latest desktop Chrome or Edge."), "error");
-            return;
-          }
-          const context = new ContextClass();
-          if (typeof context.setSinkId === "function") {
-            await context.setSinkId(device.deviceId);
-          }
-          state.audioContext = context;
-          await context.resume();
-          state.audioNoteIndex = 0;
-          state.audioPlaying = true;
-          setAudioStatus("working", copy("正在播放循环琶音…", "Playing looping arpeggio…"));
-          setAudioResult(null);
-          scheduleArpNote();
-          state.audioTimer = window.setInterval(scheduleArpNote, Number(elements.audioSpeed.value) || 250);
-          renderControls();
-        } catch (error) {
-          if (state.audioContext) {
-            try { state.audioContext.close(); } catch (_) {}
-            state.audioContext = null;
-          }
-          state.audioPlaying = false;
-          setAudioStatus("error", copy("启动失败", "Start failed"));
-          setAudioResult(copy(`播放失败：${error.message}`, `Playback failed: ${error.message}`));
-          renderControls();
-        }
-      }
 
-      function scheduleArpNote() {
-        const context = state.audioContext;
-        if (!context || !state.audioPlaying) return;
-        const pitch = ARP_NOTES[state.audioNoteIndex % ARP_NOTES.length];
-        state.audioNoteIndex += 1;
-        const now = context.currentTime;
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        oscillator.type = "triangle";
-        oscillator.frequency.value = noteToFrequency(pitch);
-        const volume = Math.min(1, Math.max(0, Number(elements.audioVolume.value) / 100));
-        gain.gain.setValueAtTime(0, now);
-        gain.gain.linearRampToValueAtTime(volume, now + 0.01);
-        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume * 0.01), now + 0.35);
-        const panValue = elements.audioPan.value;
-        if (panValue === "left" || panValue === "right") {
-          const panner = context.createStereoPanner();
-          panner.pan.value = panValue === "left" ? -1 : 1;
-          gain.connect(panner);
-          panner.connect(context.destination);
-        } else {
-          gain.connect(context.destination);
-        }
-        oscillator.connect(gain);
-        oscillator.start(now);
-        oscillator.stop(now + 0.4);
-      }
-
-      async function stopArp() {
-        if (state.audioTimer !== null) {
-          window.clearInterval(state.audioTimer);
-          state.audioTimer = null;
-        }
-        state.audioPlaying = false;
-        if (state.audioContext) {
-          try { await state.audioContext.close(); } catch (_) {}
-          state.audioContext = null;
-        }
-        setAudioStatus("idle", copy("已停止", "Stopped"));
+        state.autoRunning = true;
+        const abort = new AbortController();
+        state.autoAbort = abort;
+        resetAutoSteps();
+        showAlert("");
+        setAutoStatus("running", copy(
+          connectedV4 ? "自动检测中…" : "离线音频检测中…",
+          connectedV4 ? "Running auto test…" : "Running offline audio test…"
+        ));
         renderControls();
+
+        let session = null;
+        let origSettings = null;
+        let modifiedDevice = false;
+        const overrides = {mpeChanged: false, monoChanged: false, preClipChanged: false, postClipChanged: false};
+        const outPairOffset = Number(elements.audioOutPair.value) || 0;
+        const inPairOffset = Number(elements.audioInPair.value) || 0;
+        const longSoak = Boolean(elements.autoLongSoak.checked);
+
+        try {
+          if (outDev) localStorage.setItem("wpt-audio-out-device", outDev.deviceId);
+          if (inDev) localStorage.setItem("wpt-audio-in-device", inDev.deviceId);
+          localStorage.setItem("wpt-audio-out-pair", String(outPairOffset));
+          localStorage.setItem("wpt-audio-in-pair", String(inPairOffset));
+          if (midiDev) localStorage.setItem("wpt-midi-device", midiDev.id);
+
+          if (hasAudioPair) {
+            const openedSession = await openAudioBenchSession(outDev.deviceId, outPairOffset, inDev.deviceId, inPairOffset);
+            if (abort.signal.aborted) {
+              try { await openedSession.close(); } catch (_) {}
+              throw new Error("aborted");
+            }
+            session = openedSession;
+            state.autoBenchSession = session;
+          }
+          checkAborted(abort.signal);
+
+          if (connectedV4) {
+            try {
+              origSettings = await request("get_settings");
+            } catch (settingsErr) {
+              const code = settingsErr && settingsErr.payload && settingsErr.payload.error && settingsErr.payload.error.code;
+              if (code === "unknown_operation") {
+                state.protocolSupported = false;
+                state.monitorActive = false;
+                elements.monitorToggle.checked = false;
+                setCountsStatus("idle", null);
+                stopPolling();
+                refreshVersionStatus();
+                connectedV4 = false;
+                if (!session) {
+                  throw makeLocalizedError(
+                    "设备固件过旧，不支持串口自动检测；请先刷入最新固件，或选择声卡走离线音频检测。",
+                    "Device firmware is too old for serial auto test. Install the latest firmware or select audio devices for offline testing."
+                  );
+                }
+                setAutoStatus("running", copy("旧固件 · 离线音频检测中…", "Legacy firmware · offline audio test…"));
+              } else {
+                throw settingsErr;
+              }
+            }
+          }
+          checkAborted(abort.signal);
+
+          if (!connectedV4) {
+            // 离线/旧固件降级模式：仅跑 LINE 干声与拷机
+            const offMsg = copy("未连接设备（或固件过旧），已跳过", "Not connected (or legacy firmware), skipped");
+            setStep("midi", "skip", copy("已跳过", "Skipped"), offMsg);
+            setStep("idle", "skip", copy("已跳过", "Skipped"), offMsg);
+            setStep("wet", "skip", copy("已跳过", "Skipped"), offMsg);
+            setStep("mic", "skip", copy("已跳过", "Skipped"), offMsg);
+            appendLog("开始离线纯音频检测（请确认拨档在 LINE、Mix=底、Vol=顶）");
+
+            const lineRes = await runLineStep(session, false, null, abort.signal);
+            if (!lineRes.abortRestLine) {
+              await runSoakStep(session, false, lineRes.probeAmp, longSoak, abort.signal);
+            } else {
+              setStep("soak", "skip", copy("已跳过", "Skipped"), copy("前置电平检测未通过", "Skipped after probe failure"));
+            }
+          } else {
+            appendLog(`开始自动检测（固件 ${state.deviceVersion || "未知"}，当前音源 ${origSettings.source}）`);
+            modifiedDevice = true;
+            if (origSettings.shared && origSettings.shared.mpe_enabled) {
+              await setParamRam("shared", "mpe_enabled", 0);
+              overrides.mpeChanged = true;
+            }
+            if (origSettings.shared && origSettings.shared.line_input_mono) {
+              await setParamRam("shared", "line_input_mono", 0);
+              overrides.monoChanged = true;
+            }
+            if (origSettings.shared && Number.isFinite(Number(origSettings.shared.pre_clip_gain)) && Number(origSettings.shared.pre_clip_gain) < 0.15) {
+              await setParamRam("shared", "pre_clip_gain", 0.2475);
+              overrides.preClipChanged = true;
+            }
+            if (origSettings.shared && Number.isFinite(Number(origSettings.shared.post_clip_gain)) && Number(origSettings.shared.post_clip_gain) < 0.15) {
+              await setParamRam("shared", "post_clip_gain", 0.825);
+              overrides.postClipChanged = true;
+            }
+
+            // 1. MIDI 闭环（不依赖拨档）
+            const midiRes = await runMidiStep(origSettings, abort.signal);
+
+            if (!session) {
+              const noAudioMsg = copy("未选择声卡输出/输入，已跳过", "No audio output/input selected, skipped");
+              for (const id of ["idle", "line", "wet", "soak", "mic"]) {
+                setStep(id, "skip", copy("已跳过", "Skipped"), noAudioMsg);
+              }
+            } else {
+              // 2. 硬件静音底噪与低频（Vol=0，不依赖拨档）
+              const idleRes = await runIdleStep(session, abort.signal);
+
+              const runLineBlock = async () => {
+                const lineRes = await runLineStep(session, true, idleRes, abort.signal);
+                if (!lineRes.abortRestLine) {
+                  await runWetStep(session, midiRes, origSettings, idleRes.idleRmsDb, lineRes.probeAmp, abort.signal);
+                  await runSoakStep(session, true, lineRes.probeAmp, longSoak, abort.signal);
+                } else {
+                  const skipMsg = copy("前置电平检测未通过", "Skipped after probe failure");
+                  setStep("wet", "skip", copy("已跳过", "Skipped"), skipMsg);
+                  setStep("soak", "skip", copy("已跳过", "Skipped"), skipMsg);
+                }
+              };
+
+              if (origSettings.source === "mic") {
+                // 已在 MIC 档：先测双麦，再等待切到 LINE 测线路项（最多拨 1 次开关）
+                await runMicStep(session, idleRes.idleRmsDb, abort.signal);
+                const sw = await waitForSourceSwitch("line", abort.signal);
+                if (sw === "switched") {
+                  await runLineBlock();
+                } else {
+                  const skipLine = copy("用户跳过线路检测", "Line tests skipped by user");
+                  setStep("line", "skip", copy("已跳过", "Skipped"), skipLine);
+                  setStep("wet", "skip", copy("已跳过", "Skipped"), skipLine);
+                  setStep("soak", "skip", copy("已跳过", "Skipped"), skipLine);
+                }
+              } else {
+                // 默认在 LINE 档：先跑完 LINE + 湿声 + 拷机，再等待切到 MIC 测双麦
+                await runLineBlock();
+                const sw = await waitForSourceSwitch("mic", abort.signal);
+                if (sw === "switched") {
+                  await runMicStep(session, idleRes.idleRmsDb, abort.signal);
+                } else {
+                  setStep("mic", "skip", copy("已跳过", "Skipped"), copy("用户跳过双麦检测", "Mic check skipped by user"));
+                }
+              }
+            }
+          }
+
+          // 汇总总状态
+          const states = AUTO_TEST_IDS.map((id) => state.autoSteps[id].state);
+          const failCount = states.filter((s) => s === "fail").length;
+          const passCount = states.filter((s) => s === "pass").length;
+          const skipCount = states.filter((s) => s === "skip").length;
+          if (failCount > 0) {
+            setAutoStatus("fail", copy(`未通过（${failCount} 项异常）`, `Failed (${failCount} failed)`));
+          } else if (skipCount > 0) {
+            setAutoStatus("warning", copy(`已完成（${passCount} 通过，${skipCount} 跳过）`, `Done (${passCount} pass, ${skipCount} skipped)`));
+          } else {
+            setAutoStatus("pass", copy(`全部通过（${passCount}/${AUTO_TEST_IDS.length}）`, `All passed (${passCount}/${AUTO_TEST_IDS.length})`));
+          }
+        } catch (error) {
+          if ((error && error.message === "aborted") || abort.signal.aborted) {
+            for (const id of AUTO_TEST_IDS) {
+              if (state.autoSteps[id].state === "running") {
+                setStep(id, "idle", copy("已停止", "Stopped"), copy("检测已中止", "Aborted"));
+              }
+            }
+            setAutoStatus("idle", copy("已停止", "Stopped"));
+            appendLog("自动检测已停止");
+          } else {
+            setAutoStatus("error", copy("检测出错", "Error"));
+            const alertCopy = error && error.localized
+              ? copy(`自动检测出错：${error.localized.zh}`, `Auto test error: ${error.localized.en}`)
+              : copy(`自动检测出错：${error.message}`, `Auto test error: ${error.message}`);
+            showAlert(alertCopy, "error");
+            appendLog(`自动检测出错：${error.message}`);
+          }
+        } finally {
+          state.autoWaitingSource = null;
+          setAutoPrompt(null);
+          if (session) {
+            state.autoBenchSession = null;
+            try { await session.close(); } catch (_) {}
+          }
+          if (origSettings && modifiedDevice) {
+            await restoreOriginalSettings(origSettings, overrides);
+          }
+          state.autoAbort = null;
+          state.autoRunning = false;
+          renderControls();
+        }
       }
 
       // ---- control monitor ----
@@ -1849,9 +3348,9 @@
         }
         await transport.setDTR(false);
         await transport.setRTS(true);
-        await new Promise(resolve => window.setTimeout(resolve, 100));
+        await sleep(100);
         await transport.setRTS(false);
-        await new Promise(resolve => window.setTimeout(resolve, 200));
+        await sleep(200);
         await transport.setDTR(false);
       }
 
@@ -1883,10 +3382,6 @@
         return copy("无法进入安装模式。请关闭占用串口的软件，拔插 USB 后重试；仍失败时，可按住设备 BOOT 键再点击连接。", "Could not enter installation mode. Close software using the port, reconnect USB, and try again. If it still fails, hold BOOT while connecting.");
       }
 
-      // esptool-js 0.6.0 的 Transport.disconnect() 仅检查一次 locked 即进入无上限
-      // waitForUnlock(400)；刷后复位阶段 ESP32 74880/115200 启动日志会导致 readLoop 反复
-      // FramingError 重建 reader，错过单次 cancel() 将永久卡死。这里先主动取消活跃 reader，
-      // 并在有界超时内持续辅助取消，保证绝不挂死 state.busy 或留下孤儿 close()。
       async function cancelTransportReader(transport, port, maxWaitMs = 500) {
         if (!transport || !port) return;
         const deadline = Date.now() + maxWaitMs;
@@ -1901,10 +3396,10 @@
           }
           if (!(port.readable && port.readable.locked)) {
             if (!cancelledAny) return;
-            await new Promise((resolve) => window.setTimeout(resolve, 30));
+            await sleep(30);
             if (!(port.readable && port.readable.locked)) return;
           } else {
-            await new Promise((resolve) => window.setTimeout(resolve, 40));
+            await sleep(40);
           }
         }
       }
@@ -1942,8 +3437,6 @@
           } else {
             disconnectSettled = true;
           }
-          // 若 transport.disconnect() 超时未 settle，其后台 waitForUnlock(400) 仍可能稍后调用 close()；
-          // 此时主动再清一次 reader 并尝试关闭，若仍未 settle 则按泄漏处理，绝不立即 reopen 被孤儿误杀。
           if (!disconnectSettled) {
             await cancelTransportReader(transport, port, 400);
             if (port && (port.readable || port.writable) && !(port.readable && port.readable.locked)) {
@@ -1967,10 +3460,9 @@
       }
 
       async function flashFirmware() {
-        if (state.busy || !state.packageReady) return;
+        if (state.busy || !state.packageReady || state.autoRunning) return;
         const latest = state.latestVersion;
         const device = state.deviceVersion;
-        // 仅降级时弹二次确认；常规刷入最新版一键直达，省去产线重复点确认
         if (device && latest && compareVersions(device, latest) > 0) {
           const proceed = window.confirm(languageText(
             `设备固件 ${device} 比最新包 ${latest} 更新。仍要刷入 ${latest}（降级）吗？`,
@@ -1986,7 +3478,6 @@
         let transport = null;
         let selectedPort = null;
         try {
-          // 已连接状态下直接记住该已授权串口并在断开后复用，避免刷机时二次弹窗选口
           selectedPort = state.connected && state.port ? state.port : null;
           if (state.connected) {
             appendLog("先断开配置串口，再进入刷机模式");
@@ -1994,14 +3485,11 @@
             if (!released) {
               selectedPort = null;
             } else {
-              await new Promise((resolve) => window.setTimeout(resolve, PORT_REOPEN_DELAY_MS));
+              await sleep(PORT_REOPEN_DELAY_MS);
             }
           } else if (state.disconnectPromise) {
             appendLog("等待配置串口释放…");
-            await Promise.race([
-              state.disconnectPromise,
-              new Promise((resolve) => window.setTimeout(resolve, 3000))
-            ]);
+            await Promise.race([state.disconnectPromise, sleep(3000)]);
             if (state.disconnectPromise) {
               const pendingError = new Error(languageText("上一次断开串口尚未完成，请稍后重试或刷新页面。", "Previous serial disconnect has not finished. Retry shortly or reload this page."));
               pendingError.disconnectPending = true;
@@ -2015,7 +3503,6 @@
               throw new Error(languageText("串口未能释放，请关闭或刷新本页后再重试。", "The serial port could not be released. Close or reload this page before retrying."));
             }
           }
-          // 未连接刷机时先选串口再加载 esptool 运行时，避免慢网加载耗尽浏览器瞬时用户手势激活
           if (selectedPort) {
             appendLog("复用已连接串口进入刷机模式");
             setDeviceStatus("working", copy("进入刷机模式…", "Entering flash mode…"));
@@ -2082,7 +3569,7 @@
           if (resetCompleted && flashPortReleased && !state.leakedPort) {
             setDeviceStatus("working", copy("刷机完成 · 正在自动连接…", "Installed · reconnecting…"));
             appendLog("等待设备重启并自动连接…");
-            await new Promise((resolve) => window.setTimeout(resolve, POST_FLASH_RECONNECT_DELAY_MS));
+            await sleep(POST_FLASH_RECONNECT_DELAY_MS);
             try {
               await openAndHandshake(selectedPort, {
                 openRetries: POST_FLASH_OPEN_RETRIES,
@@ -2152,25 +3639,31 @@
 
       // ---- controls rendering ----
 
+      function canStartAutoTest() {
+        const hasAudioPair = Boolean(selectedAudioOutput() && selectedAudioInput());
+        const hasConnectedMidi = Boolean(state.connected && state.protocolSupported && selectedMidiOutput());
+        return !state.busy && !state.autoRunning && !state.loadingBench && (hasAudioPair || hasConnectedMidi);
+      }
+
       function renderControls() {
-        elements.connect.disabled = state.busy;
+        elements.connect.disabled = state.busy || state.autoRunning;
         elements.connect.hidden = state.connected;
         elements.disconnect.hidden = !state.connected;
         elements.disconnect.disabled = state.busy;
         elements.reloadLatest.disabled = state.busy || state.loadingPackage;
-        elements.flash.disabled = !state.packageReady || state.busy;
-        elements.midiRefresh.disabled = state.busy;
-        elements.midiSend.disabled = !state.connected || !state.protocolSupported || state.busy || state.midiSendActive || state.midiOutputs.length === 0;
-        elements.midiStart.disabled = !state.connected || state.busy || state.midiTestActive || state.midiSendActive || !state.protocolSupported;
-        elements.midiStop.hidden = !state.midiTestActive;
-        elements.midiStop.disabled = state.busy;
-        elements.audioRefresh.disabled = state.busy || state.audioPlaying;
-        elements.audioStart.disabled = state.busy || state.audioPlaying || state.audioDevices.length === 0;
-        elements.audioStop.hidden = !state.audioPlaying;
-        elements.audioStop.disabled = state.busy;
-        elements.audioVolume.disabled = state.busy;
-        elements.audioSpeed.disabled = state.busy;
-        elements.audioPan.disabled = state.busy;
+        elements.flash.disabled = !state.packageReady || state.busy || state.autoRunning;
+        elements.benchRefresh.disabled = state.busy || state.autoRunning || state.loadingBench;
+        elements.midiDevice.disabled = state.busy || state.autoRunning;
+        elements.audioOutDevice.disabled = state.busy || state.autoRunning;
+        elements.audioOutPair.disabled = state.busy || state.autoRunning;
+        elements.audioInDevice.disabled = state.busy || state.autoRunning;
+        elements.audioInPair.disabled = state.busy || state.autoRunning;
+        elements.autoLongSoak.disabled = state.busy || state.autoRunning;
+        elements.autoStart.disabled = !canStartAutoTest();
+        elements.autoStop.hidden = !state.autoRunning;
+        elements.autoStop.disabled = !state.autoRunning;
+        elements.autoSkipSource.hidden = !state.autoWaitingSource;
+        elements.autoSkipSource.disabled = !state.autoWaitingSource;
         elements.monitorToggle.disabled = !state.connected || state.busy || !state.protocolSupported;
         elements.countsReset.disabled = !state.connected || state.busy || !state.monitorActive;
       }
@@ -2197,18 +3690,34 @@
       });
       elements.reloadLatest.addEventListener("click", loadLatestPackage);
       elements.flash.addEventListener("click", flashFirmware);
-      elements.midiRefresh.addEventListener("click", loadMidiAccess);
-      elements.midiSend.addEventListener("click", sendMidiTestSequence);
-      elements.midiStart.addEventListener("click", startMidiTest);
-      elements.midiStop.addEventListener("click", stopMidiTest);
-      elements.audioRefresh.addEventListener("click", loadAudioDevices);
-      elements.audioStart.addEventListener("click", startArp);
-      elements.audioStop.addEventListener("click", stopArp);
-      elements.audioSpeed.addEventListener("input", () => {
-        elements.audioSpeedValue.textContent = elements.audioSpeed.value;
-        if (state.audioPlaying) {
-          if (state.audioTimer !== null) window.clearInterval(state.audioTimer);
-          state.audioTimer = window.setInterval(scheduleArpNote, Number(elements.audioSpeed.value) || 250);
+      elements.benchRefresh.addEventListener("click", loadBenchDevices);
+      elements.midiDevice.addEventListener("change", () => {
+        localStorage.setItem("wpt-midi-device", elements.midiDevice.value);
+        renderControls();
+      });
+      elements.audioOutDevice.addEventListener("change", async () => {
+        localStorage.setItem("wpt-audio-out-device", elements.audioOutDevice.value);
+        await probeOutputChannels(elements.audioOutDevice.value);
+        renderControls();
+      });
+      elements.audioOutPair.addEventListener("change", () => {
+        localStorage.setItem("wpt-audio-out-pair", elements.audioOutPair.value);
+      });
+      elements.audioInDevice.addEventListener("change", async () => {
+        localStorage.setItem("wpt-audio-in-device", elements.audioInDevice.value);
+        await probeInputChannels(elements.audioInDevice.value);
+        renderControls();
+      });
+      elements.audioInPair.addEventListener("change", () => {
+        localStorage.setItem("wpt-audio-in-pair", elements.audioInPair.value);
+      });
+      elements.autoStart.addEventListener("click", runAutoTest);
+      elements.autoStop.addEventListener("click", () => { abortAutoTest(); });
+      elements.autoSkipSource.addEventListener("click", () => {
+        if (state.autoSkipResolver) {
+          const r = state.autoSkipResolver;
+          state.autoSkipResolver = null;
+          r("skip");
         }
       });
       elements.monitorToggle.addEventListener("change", () => {
@@ -2252,15 +3761,16 @@
           disconnect: () => disconnect(),
           flash: flashFirmware,
           loadLatest: loadLatestPackage,
+          loadBench: loadBenchDevices,
           loadMidi: loadMidiAccess,
-          sendMidi: sendMidiTestSequence,
-          startMidiTest,
-          stopMidiTest,
-          loadAudio: loadAudioDevices,
-          startArp,
-          stopArp,
-          arpNoteCount() {
-            return state.audioNoteIndex;
+          runAutoTest,
+          stopAutoTest: abortAutoTest,
+          skipSourceStep() {
+            if (state.autoSkipResolver) {
+              const r = state.autoSkipResolver;
+              state.autoSkipResolver = null;
+              r("skip");
+            }
           },
           setMonitor(active) {
             elements.monitorToggle.checked = Boolean(active);
@@ -2268,7 +3778,17 @@
           },
           resetCounts,
           pollTick,
+          openAudioBenchSession,
+          dsp: {
+            computeSpectrum,
+            analyzeToneChannel,
+            analyzeNoisePair,
+            dominantPeakHz,
+            matchesHarmonic
+          },
           snapshot() {
+            const stepStates = {};
+            for (const id of AUTO_TEST_IDS) stepStates[id] = state.autoSteps[id].state;
             return {
               connected: state.connected,
               portReleased: state.port === null,
@@ -2277,12 +3797,15 @@
               packageReady: state.packageReady,
               busy: state.busy,
               midiRx: state.midiRx,
-              midiTestActive: state.midiTestActive,
-              midiTestPassed: state.midiTestPassed,
-              midiSendActive: state.midiSendActive,
               midiOutputCount: state.midiOutputs.length,
-              audioPlaying: state.audioPlaying,
-              audioDeviceCount: state.audioDevices.length,
+              audioOutputCount: state.audioOutputs.length,
+              audioInputCount: state.audioInputs.length,
+              audioOutChannels: state.audioOutChannels,
+              audioInChannels: state.audioInChannels,
+              autoRunning: state.autoRunning,
+              autoWaitingSource: state.autoWaitingSource,
+              autoStatusState: state.autoStatusState,
+              stepStates,
               monitorActive: state.monitorActive,
               counts: state.counts ? JSON.parse(JSON.stringify(state.counts)) : null
             };
@@ -2290,6 +3813,7 @@
         };
       }
 
+      renderAutoSteps();
       renderCounts();
       renderControls();
       applyLanguage();
