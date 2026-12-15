@@ -52,6 +52,7 @@ class FakeElement {
     this.scrollTop = 0;
     this.scrollHeight = 0;
     this._value = "";
+    this._hasExplicitValue = false;
     this._checked = false;
     this._disabled = false;
     this._hidden = false;
@@ -114,13 +115,14 @@ class FakeElement {
   get value() {
     if (this.tagName === "SELECT") {
       const opts = this.options;
-      if (this._value !== "" && opts.some((o) => o.value === this._value)) return this._value;
+      if (this._hasExplicitValue && opts.some((o) => o.value === this._value)) return this._value;
       return opts.length ? opts[0].value : this._value;
     }
     return this._value;
   }
   set value(v) {
     this._value = v == null ? "" : String(v);
+    this._hasExplicitValue = true;
     this.attributes.set("value", this._value);
   }
 
@@ -486,7 +488,12 @@ function loadPageInNode({htmlPath, mockPath = null, url = "https://wingie.test/p
     RegExp,
     JSON,
     Uint8Array,
+    Int16Array,
+    Float32Array,
+    Float64Array,
     ArrayBuffer,
+    Blob: globalThis.Blob,
+    performance: globalThis.performance,
     TextEncoder,
     TextDecoder,
     ReadableStream,

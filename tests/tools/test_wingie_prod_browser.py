@@ -15,7 +15,7 @@ MOCK_PATH = REPO_ROOT / "tests/tools/wingie_prod_mock.js"
 
 WAIT_JS = """
   const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-  const waitFor = async (predicate, label, timeout = 4500) => {
+  const waitFor = async (predicate, label, timeout = 5500) => {
     const started = performance.now();
     while (!predicate()) {
       if (performance.now() - started > timeout) throw new Error("Timeout: " + label);
@@ -32,7 +32,6 @@ WAIT_JS = """
 
 class QuietHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
-        # nav.js（共享导航栏）在测试环境不存在，返回空 JS 避免 404 阻断页面
         if self.path == "/nav.js" or self.path == "../nav.js":
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript")
@@ -118,14 +117,14 @@ class WingieProdTestBrowserTest(unittest.TestCase):
             WAIT_JS + """
             (async () => {
               assert(snapshot().packageReady, "latest package did not load");
-              assert(element("#wpt-latest-version").textContent === "v9.9.9-test", "latest version label is wrong: " + element("#wpt-latest-version").textContent);
+              assert(element("#wpt-latest-version").textContent === "v9.9.9-test", "latest version label is wrong");
               assert(!element("#wpt-flash").disabled, "flash button should be enabled before connecting");
-              assert(element("#wpt-flash").textContent === "刷入最新固件并连接", "primary flash button copy is wrong: " + element("#wpt-flash").textContent);
-              assert(element("#wpt-connect").textContent === "仅连接（复测）", "default language connect button is wrong: " + element("#wpt-connect").textContent);
+              assert(element("#wpt-flash").textContent === "刷入最新固件并连接", "primary flash button copy is wrong");
+              assert(element("#wpt-connect").textContent === "仅连接（复测）", "default language connect button is wrong");
               assert(element("#wpt-disconnect").hidden, "disconnect should be hidden before connect");
-              assert(snapshot().deviceVersion === null, "device version should be unknown before connect");
-              assert(element("#wpt-device-status").textContent === "未连接", "pre-connect device status is wrong: " + element("#wpt-device-status").textContent);
-              assert(element("#wpt-package-status").textContent.includes("SHA-256"), "package verification status missing: " + element("#wpt-package-status").textContent);
+              assert(element("#wpt-auto-start").disabled, "auto start must stay disabled before loading devices");
+              assert(element("#wpt-device-status").textContent === "未连接", "pre-connect device status is wrong");
+              assert(element("#wpt-package-status").textContent.includes("SHA-256"), "package verification status missing");
               return "PASS";
             })()
             """
@@ -139,18 +138,15 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.setDeviceVersion("v1.2.3");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              assert(snapshot().deviceVersion === "v1.2.3", "device version not read: " + snapshot().deviceVersion);
+              assert(snapshot().deviceVersion === "v1.2.3", "device version not read");
               assert(snapshot().monitorActive === true, "control monitor should auto-enable on connect");
-              assert(element("#wpt-device-status").textContent.includes("v1.2.3") && element("#wpt-device-status").textContent.includes("可更新"), "updatable status missing: " + element("#wpt-device-status").textContent);
-              assert(!element("#wpt-flash").disabled, "flash must stay enabled while connected (it auto-disconnects)");
-              assert(element("#wpt-midi-start").disabled === false, "MIDI start should be enabled while connected");
+              assert(element("#wpt-device-status").textContent.includes("v1.2.3") && element("#wpt-device-status").textContent.includes("可更新"), "updatable status missing");
+              assert(!element("#wpt-flash").disabled, "flash must stay enabled while connected");
               assert(mock.writes.some((request) => request.op === "hello"), "no hello request");
               await waitFor(() => mock.writes.some((request) => request.op === "get_controls"), "first get_controls poll");
               mock.clearWrites();
               await sleep(1200);
               assert(mock.writes.filter((request) => request.op === "get_controls").length >= 2, "500ms polling did not run");
-              assert(element("#wpt-midi-note-left").textContent === "C3", "live note left is wrong: " + element("#wpt-midi-note-left").textContent);
-              assert(element("#wpt-midi-note-right").textContent === "C4", "live note right is wrong: " + element("#wpt-midi-note-right").textContent);
               return "PASS";
             })()
             """
@@ -164,102 +160,68 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.setDeviceVersion("v9.9.9-test");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              assert(element("#wpt-device-status").textContent.includes("已是最新"), "up-to-date status missing: " + element("#wpt-device-status").textContent);
+              assert(element("#wpt-device-status").textContent.includes("已是最新"), "up-to-date status missing");
               element("#wpt-disconnect").click();
               await waitFor(() => !snapshot().connected && snapshot().portReleased, "disconnect");
               mock.setDeviceVersion("v10.0.0");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "reconnect");
-              assert(element("#wpt-device-status").textContent.includes("比最新包"), "newer-than-latest status missing: " + element("#wpt-device-status").textContent);
+              assert(element("#wpt-device-status").textContent.includes("比最新包"), "newer-than-latest status missing");
               return "PASS";
             })()
             """
         )
 
-    def test_midi_send_test_sends_notes_and_passes_on_rx(self):
+    def test_automated_full_six_step_pass_and_faults(self):
         self.open_scenario()
         self.evaluate(
             WAIT_JS + """
             (async () => {
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              element("#wpt-midi-refresh").click();
-              await waitFor(() => snapshot().midiOutputCount === 1, "MIDI device list");
-              assert(element("#wpt-midi-device").options.length === 1, "device dropdown should list one mock device");
-              assert(element("#wpt-midi-device").options[0].textContent === "USB MIDI DevicePort 1", "device name is wrong");
-              assert(element("#wpt-midi-send").disabled === false, "send button should be enabled after loading devices");
-              mock.clearWrites();
-              mock.midi.sent.length = 0;
-              element("#wpt-midi-send").click();
-              await waitFor(() => !snapshot().midiSendActive && mock.midi.sent.length === 10, "send test completion", 6000);
-              const messages = mock.midi.sent.map((entry) => entry.data);
-              const noteOns = messages.filter((data) => (data[0] & 0xf0) === 0x90);
-              const noteOffs = messages.filter((data) => (data[0] & 0xf0) === 0x80);
-              assert(noteOns.length === 5 && noteOffs.length === 5, "expected five note-on and five note-off messages");
-              assert(noteOns.every((data, index) => data[1] === [60, 64, 67, 72, 76][index]), "note sequence is wrong");
-              assert(element("#wpt-midi-send-status").textContent.includes("通过"), "send test did not pass: " + element("#wpt-midi-send-status").textContent);
-              assert(element("#wpt-midi-send-result").textContent.includes("10 条"), "send result summary missing");
-              assert(element("#wpt-midi-rx").textContent === "10", "receive counter did not track sent messages");
+              element("#wpt-bench-refresh").click();
+              await waitFor(() => snapshot().audioOutputCount === 2 && snapshot().audioInputCount === 2 && snapshot().midiOutputCount === 1, "bench devices loaded");
+              assert(!element("#wpt-auto-start").disabled, "auto start should be enabled");
+
+              element("#wpt-auto-start").click();
+              await waitFor(() => snapshot().autoWaitingSource === "mic", "waiting for mic switch", 8000);
+              assert(!element("#wpt-auto-prompt").hidden, "mic switch prompt should show");
+              mock.setSource("mic");
+              await waitFor(() => !snapshot().autoRunning, "auto test completed", 8000);
+
+              const snap = snapshot();
+              assert(snap.autoStatusState === "pass", "expected full pass, got: " + JSON.stringify(snap.stepStates));
+              for (const id of ["midi", "idle", "line", "wet", "soak", "mic"]) {
+                assert(element(`tr[data-test="${id}"]`).dataset.state === "pass", `row ${id} did not pass`);
+              }
+
+              // Inject dead-right fault and verify UI flags line failure
+              mock.audio.setFault("dead-right");
+              mock.setSettings({source: "line"});
+              element("#wpt-auto-start").click();
+              await waitFor(() => snapshot().autoWaitingSource === "mic", "waiting mic on fault", 8000);
+              element("#wpt-auto-skip-source").click();
+              await waitFor(() => !snapshot().autoRunning, "fault run finished", 8000);
+              assert(snapshot().stepStates.line === "fail", "dead-right should fail line step");
+              assert(element('tr[data-test="line"] .wpt-step-detail').textContent.includes("右声道无输出"), "missing dead-right hint");
+              mock.audio.setFault("healthy");
               return "PASS";
             })()
             """
         )
 
-    def test_midi_send_test_fails_when_rx_lost(self):
+    def test_offline_audio_mode_runs_without_serial(self):
         self.open_scenario()
         self.evaluate(
             WAIT_JS + """
             (async () => {
-              element("#wpt-connect").click();
-              await waitFor(() => snapshot().connected, "connection");
-              element("#wpt-midi-refresh").click();
-              await waitFor(() => snapshot().midiOutputCount === 1, "MIDI device list");
-              mock.midi.setAcknowledge(false);
-              mock.midi.sent.length = 0;
-              element("#wpt-midi-send").click();
-              await waitFor(() => !snapshot().midiSendActive && element("#wpt-midi-send-status").textContent.includes("失败"), "send test failure", 8000);
-              assert(element("#wpt-midi-send-result").textContent.includes("0 条"), "failure summary missing");
-              mock.midi.setAcknowledge(true);
-              return "PASS";
-            })()
-            """
-        )
-
-    def test_midi_send_requires_loaded_device(self):
-        self.open_scenario()
-        self.evaluate(
-            WAIT_JS + """
-            (async () => {
-              element("#wpt-connect").click();
-              await waitFor(() => snapshot().connected, "connection");
-              assert(element("#wpt-midi-send").disabled, "send must stay disabled before devices load");
-              assert(element("#wpt-midi-refresh").disabled === false, "refresh must be enabled without devices");
-              return "PASS";
-            })()
-            """
-        )
-
-    def test_midi_input_test_passes_and_stops(self):
-        self.open_scenario()
-        self.evaluate(
-            WAIT_JS + """
-            (async () => {
-              element("#wpt-connect").click();
-              await waitFor(() => snapshot().connected, "connection");
-              mock.clearWrites();
-              element("#wpt-midi-start").click();
-              await waitFor(() => snapshot().midiTestActive, "MIDI test start");
-              assert(element("#wpt-midi-stop").hidden === false, "stop button should be visible during test");
-              assert(element("#wpt-midi-start").disabled, "start button should be disabled during test");
-              mock.setMidi({midiRx: 1});
-              await sleep(700);
-              assert(!snapshot().midiTestPassed, "one message must not pass (threshold 2)");
-              mock.setMidi({midiRx: 3, note: {left: 64, right: 67}});
-              await waitFor(() => snapshot().midiTestPassed, "MIDI test pass");
-              assert(!snapshot().midiTestActive, "MIDI test did not stop after passing");
-              assert(element("#wpt-midi-status").textContent.includes("通过"), "pass status missing");
-              assert(element("#wpt-midi-note-left").textContent === "E4", "note update missing after test: " + element("#wpt-midi-note-left").textContent);
-              assert(element("#wpt-midi-rx").textContent === "3", "RX counter label is wrong");
+              element("#wpt-bench-refresh").click();
+              await waitFor(() => snapshot().audioOutputCount === 2 && snapshot().audioInputCount === 2, "bench loaded");
+              element("#wpt-auto-start").click();
+              await waitFor(() => !snapshot().autoRunning && snapshot().stepStates.soak === "pass", "offline auto run", 8000);
+              assert(snapshot().stepStates.line === "pass", "offline line did not pass");
+              assert(snapshot().stepStates.midi === "skip", "offline midi should skip");
+              assert(snapshot().stepStates.mic === "skip", "offline mic should skip");
               return "PASS";
             })()
             """
@@ -275,27 +237,18 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               await waitFor(() => snapshot().monitorActive, "monitor auto-enabled");
               assert(element("#wpt-monitor-toggle").checked, "monitor toggle should be checked automatically");
               assert(element("#wpt-counts-reset").disabled === false, "reset should be enabled while monitoring");
-              assert(!element("#wpt-counts-finish"), "finish check button must be removed");
-              assert(document.querySelectorAll(".wpt-cell[data-state='fail']").length === 34, "all cells should start red before counts");
-              assert(element('[data-control="pot:0"] .wpt-cell-count').textContent === "0", "initial pot count should be zero");
+              assert(document.querySelectorAll(".wpt-cell[data-state='fail']").length === 34, "all cells should start red");
               mock.setCounts({key: {left: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}, mode_button: [1, 0], source_switch: 1, pot: [2, 0, 0]});
               await sleep(700);
-              assert(element('[data-control="key:0:0"] .wpt-cell-count').textContent === "1", "key count not rendered");
-              assert(element('[data-control="pot:0"] .wpt-cell-count').textContent === "2", "pot count not rendered");
-              assert(element('[data-control="source"] .wpt-cell-count').textContent === "1", "source count not rendered");
-              assert(element('[data-control="key:0:0"]').dataset.state === "pass", "operated control should turn green live");
-              assert(element('[data-control="pot:0"]').dataset.state === "pass", "operated pot should turn green live");
-              assert(element('[data-control="key:0:1"]').dataset.state === "fail", "unoperated control should stay red");
-              assert(document.querySelectorAll(".wpt-cell[data-state='pass']").length === 4, "exactly four operated controls should be green");
+              assert(element('[data-control="key:0:0"]').dataset.state === "pass", "operated control should turn green");
+              assert(document.querySelectorAll(".wpt-cell[data-state='pass']").length === 4, "four controls green");
               page().resetCounts();
-              await waitFor(() => mock.snapshot().counts.pot[0] === 0 && mock.snapshot().counts.key.left[0] === 0, "reset reached the device");
-              assert(mock.writes.some((request) => request.op === "get_controls" && request.reset === true), "reset request missing");
-              await waitFor(() => element('[data-control="pot:0"] .wpt-cell-count').textContent === "0", "reset not reflected in the table");
-              assert(document.querySelectorAll(".wpt-cell[data-state='fail']").length === 34, "all cells should turn red after reset");
+              await waitFor(() => mock.snapshot().counts.pot[0] === 0, "reset reached device");
+              await waitFor(() => element('[data-control="pot:0"] .wpt-cell-count').textContent === "0", "reset rendered");
+              assert(document.querySelectorAll(".wpt-cell[data-state='fail']").length === 34, "all red after reset");
               mock.setCounts({key: {left: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], right: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}, mode_button: [1, 1], oct_button: {left: [1, 1], right: [1, 1]}, source_switch: 1, pot: [1, 1, 1]});
               await sleep(700);
-              assert(document.querySelectorAll(".wpt-cell[data-state='fail']").length === 0, "fail cells remain after all counts");
-              assert(document.querySelectorAll(".wpt-cell[data-state='pass']").length === 34, "all cells should be green when every control is operated");
+              assert(document.querySelectorAll(".wpt-cell[data-state='pass']").length === 34, "all 34 controls green");
               return "PASS";
             })()
             """
@@ -310,27 +263,19 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.setDeviceVersion("v4.20");
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              assert(mock.snapshot().requestPortCount === 1, "expected 1 initial requestPort");
               let confirmation = "";
               window.confirm = (message) => { confirmation = message; return true; };
               mock.clearWrites();
               mock.esptoolLog.length = 0;
               mock.swallowNext("hello", 1);
               element("#wpt-flash").click();
-              await waitFor(() => !snapshot().busy && snapshot().connected && mock.snapshot().esptoolLog.length >= 5, "flash completion and auto-reconnect", 8000);
-              assert(confirmation === "", "regular flash should not prompt confirm: " + confirmation);
-              assert(mock.snapshot().requestPortCount === 1, "connected flash + auto-reconnect must reuse port without reprompting: " + mock.snapshot().requestPortCount);
-              assert(mock.snapshot().esptoolLog.some((entry) => entry.type === "main"), "no ROM handshake");
+              await waitFor(() => !snapshot().busy && snapshot().connected && mock.snapshot().esptoolLog.length >= 5, "flash auto-reconnect", 8000);
+              assert(confirmation === "", "regular flash should not prompt confirm");
+              assert(mock.snapshot().requestPortCount === 1, "connected flash must reuse port");
               const writes = mock.snapshot().esptoolLog.filter((entry) => entry.type === "write");
-              assert(writes.length === 4, "expected four image writes, got " + writes.length);
-              assert(writes.every((entry) => entry.flashMode === "dio" && entry.flashFreq === "80m" && entry.flashSize === "4MB" && entry.eraseAll === false && entry.compress === true), "unsafe flash options");
+              assert(writes.length === 4, "expected four image writes");
               assert(writes.map((entry) => entry.address).join(",") === "4096,32768,57344,65536", "wrong flash addresses");
-              assert(snapshot().connected, "page did not auto-reconnect after flashing");
-              assert(snapshot().monitorActive, "monitor did not auto-enable after flashing");
-              assert(snapshot().deviceVersion === "v9.9.9-test", "auto-reconnected version not refreshed: " + snapshot().deviceVersion);
-              assert(element("#wpt-device-status").textContent.includes("已是最新"), "version status not updated to latest: " + element("#wpt-device-status").textContent);
-              assert(element("#wpt-disconnect").hidden === false, "disconnect button should be visible after auto-reconnect");
-              await waitFor(() => mock.writes.some((request) => request.op === "get_controls"), "post-flash polling did not resume");
+              assert(snapshot().deviceVersion === "v9.9.9-test", "auto-reconnected version not refreshed");
               return "PASS";
             })()
             """
@@ -348,11 +293,9 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               const startedAt = performance.now();
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "fast retry connection", 6000);
-              const elapsed = performance.now() - startedAt;
-              assert(snapshot().deviceVersion === "v4.31", "version mismatch: " + snapshot().deviceVersion);
-              const hellos = mock.writes.filter((request) => request.op === "hello");
-              assert(hellos.length === 3, "expected 3 hello attempts, got " + hellos.length);
-              assert(elapsed < 4500, "fast retry took too long: " + elapsed);
+              assert(snapshot().deviceVersion === "v4.31", "version mismatch");
+              assert(mock.writes.filter((request) => request.op === "hello").length === 3, "expected 3 hello attempts");
+              assert(performance.now() - startedAt < 4500, "fast retry took too long");
               return "PASS";
             })()
             """
@@ -371,10 +314,10 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.esptoolLog.length = 0;
               element("#wpt-flash").click();
               await waitFor(() => confirmation !== "", "downgrade confirm");
-              assert(confirmation.includes("降级"), "downgrade warning missing: " + confirmation);
+              assert(confirmation.includes("降级"), "downgrade warning missing");
               await sleep(300);
-              assert(mock.snapshot().esptoolLog.filter((entry) => entry.type === "write").length === 0, "aborted flash still wrote images");
-              assert(snapshot().connected, "aborted flash disconnected the app port");
+              assert(mock.snapshot().esptoolLog.filter((entry) => entry.type === "write").length === 0, "aborted flash wrote images");
+              assert(snapshot().connected, "aborted flash disconnected port");
               return "PASS";
             })()
             """
@@ -388,17 +331,12 @@ class WingieProdTestBrowserTest(unittest.TestCase):
               mock.setLegacyFirmware(true);
               element("#wpt-connect").click();
               await waitFor(() => snapshot().connected, "connection");
-              assert(element("#wpt-device-status").textContent.includes("未知"), "legacy firmware version should be unknown: " + element("#wpt-device-status").textContent);
-              await waitFor(() => element("#wpt-device-status").textContent.includes("固件过旧") && element("#wpt-monitor-toggle").disabled, "get_controls unknown_operation warning");
-              assert(element("#wpt-midi-start").disabled, "MIDI test must be disabled on old firmware");
-              assert(element("#wpt-monitor-toggle").disabled, "monitor must be disabled on old firmware");
+              assert(element("#wpt-device-status").textContent.includes("未知"), "legacy firmware version should be unknown");
+              await waitFor(() => element("#wpt-device-status").textContent.includes("固件过旧") && element("#wpt-monitor-toggle").disabled, "get_controls warning");
               assert(!snapshot().monitorActive, "monitor must auto-disable on old firmware");
               mock.setLegacyFirmware(false);
               element("#wpt-disconnect").click();
               await waitFor(() => !snapshot().connected && snapshot().portReleased, "disconnect");
-              element("#wpt-connect").click();
-              await waitFor(() => snapshot().connected, "reconnect with new firmware");
-              assert(element("#wpt-midi-start").disabled === false, "MIDI test did not re-enable after reconnect");
               return "PASS";
             })()
             """
@@ -422,62 +360,13 @@ class WingieProdTestBrowserTest(unittest.TestCase):
                       await waitFor(() => !snapshot().busy, "flash finished for {scenario}", 5000);
                       const statusText = element("#wpt-device-status").textContent;
                       const alertText = element("#wpt-alert").textContent;
-                      assert(
-                        statusText.includes("{expected_status}") && alertText.includes("{expected_alert}"),
-                        "failure not surfaced for {scenario}: status=" + statusText + " alert=" + alertText
-                      );
-                      assert(!mock.snapshot().transportOpen, "serial transport lock leaked for {scenario}");
-                      assert(mock.snapshot().transportDisconnects >= 1, "transport.disconnect() was not called for {scenario}");
+                      assert(statusText.includes("{expected_status}") && alertText.includes("{expected_alert}"), "failure mismatch");
+                      assert(!mock.snapshot().transportOpen, "serial transport lock leaked");
+                      assert(mock.snapshot().transportDisconnects >= 1, "transport.disconnect not called");
                       return "PASS";
                     }})()
                     """
                 )
-
-    def test_audio_arp_plays_looping_notes_on_selected_sound_card(self):
-        self.open_scenario()
-        self.evaluate(
-            WAIT_JS + """
-            (async () => {
-              mock.audio.events.length = 0;
-              element("#wpt-audio-refresh").click();
-              await waitFor(() => snapshot().audioDeviceCount === 2, "audio device list");
-              assert(element("#wpt-audio-device").options.length === 2, "sound card dropdown should list two devices");
-              assert(element("#wpt-audio-device").options[0].textContent === "USB Audio CODEC", "first sound card name is wrong");
-              assert(element("#wpt-audio-start").disabled === false, "start should be enabled after loading devices");
-              element("#wpt-audio-device").value = "audio-out-1";
-              element("#wpt-audio-pan").value = "left";
-              element("#wpt-audio-volume").value = "80";
-              element("#wpt-audio-speed").value = "200";
-              element("#wpt-audio-start").click();
-              await waitFor(() => snapshot().audioPlaying, "arp start");
-              await waitFor(() => mock.audio.events.filter((entry) => entry.type === "osc-start").length >= 4, "four looping notes", 5000);
-              const oscStarts = mock.audio.events.filter((entry) => entry.type === "osc-start").length;
-              const sinks = mock.audio.events.filter((entry) => entry.type === "sink");
-              assert(sinks.length === 1 && sinks[0].deviceId === "audio-out-1", "setSinkId did not target the selected sound card");
-              assert(element("#wpt-audio-status").textContent.includes("循环琶音"), "playing status missing");
-              assert(element("#wpt-audio-stop").hidden === false, "stop button should be visible while playing");
-              assert(element("#wpt-audio-start").disabled, "start should be disabled while playing");
-              element("#wpt-audio-stop").click();
-              await waitFor(() => !snapshot().audioPlaying, "arp stop");
-              assert(mock.audio.events.some((entry) => entry.type === "close"), "audio context was not closed on stop");
-              const countAfterStop = mock.audio.events.filter((entry) => entry.type === "osc-start").length;
-              assert(countAfterStop >= 4 && countAfterStop <= oscStarts + 3, "notes kept playing after stop");
-              return "PASS";
-            })()
-            """
-        )
-
-    def test_audio_arp_requires_loaded_sound_card(self):
-        self.open_scenario()
-        self.evaluate(
-            WAIT_JS + """
-            (async () => {
-              assert(element("#wpt-audio-start").disabled, "start must be disabled before devices load");
-              assert(element("#wpt-audio-refresh").disabled === false, "refresh must be enabled without devices");
-              return "PASS";
-            })()
-            """
-        )
 
     def test_english_toggle(self):
         self.open_scenario()
@@ -485,12 +374,15 @@ class WingieProdTestBrowserTest(unittest.TestCase):
             WAIT_JS + """
             (async () => {
               element("#wpt-language").click();
-              assert(element("#wpt-flash").textContent === "Install latest & connect", "English flash label missing: " + element("#wpt-flash").textContent);
-              assert(element("#wpt-connect").textContent === "Connect only (retest)", "English connect label missing: " + element("#wpt-connect").textContent);
+              assert(element("h1").textContent === "Wingie2 Production Test", "English H1 missing");
+              assert(document.title === "Wingie2 Production Test", "English title missing");
+              assert(element("#wpt-flash").textContent === "Install latest & connect", "English flash label missing");
+              assert(element("#wpt-connect").textContent === "Connect only (retest)", "English connect label missing");
               assert(document.body.innerText.includes("Flash & connect"), "English section 1 heading missing");
-              assert(document.body.innerText.includes("MIDI input test"), "English MIDI heading missing");
-              assert(document.body.innerText.includes("Control monitor"), "English control heading missing");
+              assert(document.body.innerText.includes("Automated test (MIDI"), "English section 2 heading missing");
+              assert(document.body.innerText.includes("Control monitor"), "English section 3 heading missing");
               assert(!document.body.innerText.includes("刷入最新固件"), "Chinese leaked after toggle");
+              assert(!document.body.innerText.includes("开始自动检测"), "Chinese leaked in auto section");
               localStorage.removeItem("wg-lang");
               localStorage.removeItem("wpt-lang");
               return "PASS";

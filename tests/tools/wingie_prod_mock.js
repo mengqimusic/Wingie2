@@ -42,6 +42,21 @@
     note: {left: 48, right: 60}
   };
 
+  const deviceSettings = {
+    source: "line",
+    left: {mode: 0, mix: 0.5, decay: 2.0, volume: 0.8, threshold: 0.4125},
+    right: {mode: 0, mix: 0.5, decay: 2.0, volume: 0.8, threshold: 0.4125},
+    shared: {
+      a3_hz: 440.0,
+      tuning: -1,
+      pre_clip_gain: 0.2475,
+      post_clip_gain: 0.825,
+      midi: {left: 1, right: 2, both: 3},
+      mpe_enabled: false,
+      line_input_mono: false
+    }
+  };
+
   const imageSpecs = [
     {name: "bootloader", path: "Wingie2-v9.9.9.bootloader.bin", offset: 0x1000, length: 512, seed: 0x11},
     {name: "partitions", path: "Wingie2-v9.9.9.partitions.bin", offset: 0x8000, length: 256, seed: 0x22},
@@ -115,11 +130,42 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function noteHz(note) {
+    return deviceSettings.shared.a3_hz * Math.pow(2, (note - 69) / 12);
+  }
+
   function failIfRequested(request) {
     if (!failure || failure.operation !== request.op) return null;
     const code = failure.code;
     failure = null;
     return {v: 1, id: request.id, ok: false, error: {code}};
+  }
+
+  function applyMockSetParam(request) {
+    const t = request.target;
+    const n = request.name;
+    const v = Number(request.value);
+    if (t === "left" || t === "right") {
+      if (n === "mode") deviceSettings[t].mode = Math.round(v);
+      else if (n === "mix") deviceSettings[t].mix = Math.max(0, Math.min(1, v));
+      else if (n === "decay") deviceSettings[t].decay = Math.max(0.1, Math.min(10, v));
+      else if (n === "volume") deviceSettings[t].volume = Math.max(0, Math.min(1, v));
+      else if (n === "threshold") deviceSettings[t].threshold = v;
+      else return null;
+      return deviceSettings[t][n];
+    }
+    if (t === "shared") {
+      if (n === "mpe_enabled") { deviceSettings.shared.mpe_enabled = Boolean(Math.round(v)); return deviceSettings.shared.mpe_enabled ? 1 : 0; }
+      if (n === "line_input_mono") { deviceSettings.shared.line_input_mono = Boolean(Math.round(v)); return deviceSettings.shared.line_input_mono ? 1 : 0; }
+      if (n === "tuning") { deviceSettings.shared.tuning = Math.round(v); return deviceSettings.shared.tuning; }
+      if (n === "a3_hz") { deviceSettings.shared.a3_hz = v; return deviceSettings.shared.a3_hz; }
+      if (n === "pre_clip_gain") { deviceSettings.shared.pre_clip_gain = v; return deviceSettings.shared.pre_clip_gain; }
+      if (n === "post_clip_gain") { deviceSettings.shared.post_clip_gain = v; return deviceSettings.shared.post_clip_gain; }
+      if (n === "midi_left") { deviceSettings.shared.midi.left = Math.round(v); return deviceSettings.shared.midi.left; }
+      if (n === "midi_right") { deviceSettings.shared.midi.right = Math.round(v); return deviceSettings.shared.midi.right; }
+      if (n === "midi_both") { deviceSettings.shared.midi.both = Math.round(v); return deviceSettings.shared.midi.both; }
+    }
+    return null;
   }
 
   function responseFor(request) {
@@ -150,6 +196,34 @@
         midi_rx: live.midiRx,
         note: clone(live.note),
         counts: clone(counts)
+      };
+    }
+    if (request.op === "get_settings") {
+      if (legacyFirmware) return {v: 1, id: request.id, ok: false, error: {code: "unknown_operation"}};
+      return {
+        v: 1, id: request.id, ok: true, op: "get_settings",
+        source: deviceSettings.source,
+        dirty: false,
+        dirty_all: false,
+        left: clone(deviceSettings.left),
+        right: clone(deviceSettings.right),
+        shared: clone(deviceSettings.shared)
+      };
+    }
+    if (request.op === "set_param") {
+      if (legacyFirmware) return {v: 1, id: request.id, ok: false, error: {code: "unknown_operation"}};
+      const canonical = applyMockSetParam(request);
+      if (canonical === null) return {v: 1, id: request.id, ok: false, error: {code: "invalid_parameter"}};
+      return {v: 1, id: request.id, ok: true, op: "set_param", value: canonical, dirty: true, caves_changed: false};
+    }
+    if (request.op === "status") {
+      if (legacyFirmware) return {v: 1, id: request.id, ok: false, error: {code: "unknown_operation"}};
+      return {
+        v: 1, id: request.id, ok: true, op: "status",
+        mode: {left: deviceSettings.left.mode, right: deviceSettings.right.mode},
+        note: clone(live.note),
+        fundamental_hz: {left: noteHz(live.note.left), right: noteHz(live.note.right)},
+        midi_rx: live.midiRx
       };
     }
     return {v: 1, id: request.id, ok: false, error: {code: "unknown_operation"}};
@@ -369,11 +443,13 @@
   const midiOutputs = new Map();
   const midiSent = [];
   let midiAcknowledge = true;
+  let midiPolyFlip = false;
 
   function installMidiAccess() {
     const access = {
       outputs: midiOutputs,
-      addEventListener() {}
+      addEventListener() {},
+      removeEventListener() {}
     };
     Object.defineProperty(navigator, "requestMIDIAccess", {
       configurable: true,
@@ -390,21 +466,249 @@
       name,
       send(data) {
         midiSent.push({id, data: Array.from(data)});
-        if (midiAcknowledge) {
-          if (data[0] === 0x80 || (data[0] & 0xf0) === 0x80) live.midiRx += 1;
-          if ((data[0] & 0xf0) === 0x90) live.midiRx += 1;
+        if (!midiAcknowledge) return;
+        const status = data[0] & 0xf0;
+        const ch = (data[0] & 0x0f) + 1;
+        if (status === 0x80 || status === 0x90) {
+          live.midiRx += 1;
+        }
+        if (status === 0x90 && data[2] > 0 && !deviceSettings.shared.mpe_enabled) {
+          if (ch === deviceSettings.shared.midi.left) live.note.left = data[1];
+          if (ch === deviceSettings.shared.midi.right) live.note.right = data[1];
+          if (ch === deviceSettings.shared.midi.both) {
+            if (midiPolyFlip) live.note.right = data[1];
+            else live.note.left = data[1];
+            midiPolyFlip = !midiPolyFlip;
+          }
         }
       }
     };
   }
 
+  // ---- Web Audio + Synthetic Wingie2 Physics Mock ----
+
+  const audioEvents = [];
+  let audioFault = "healthy";
+  let audioSampleRate = 48000;
+  let audioSessionOpenCount = 0;
+  let audioSessionCloseCount = 0;
+  let openSessionHook = null;
+
+  const audioDevices = [
+    {deviceId: "audio-out-1", kind: "audiooutput", label: "USB Audio CODEC", maxChannels: 2},
+    {deviceId: "audio-out-ucx", kind: "audiooutput", label: "Fireface UCX", maxChannels: 8},
+    {deviceId: "audio-in-1", kind: "audioinput", label: "USB Audio CODEC", maxChannels: 2},
+    {deviceId: "audio-in-ucx", kind: "audioinput", label: "Fireface UCX", maxChannels: 4}
+  ];
+
+  class MockAudioContext {
+    constructor(options = {}) {
+      audioEvents.push({type: "create", sinkId: options && options.sinkId !== undefined ? options.sinkId : null});
+      this.sampleRate = audioSampleRate;
+      this.currentTime = 0;
+      this.sinkId = options && typeof options.sinkId === "string" ? options.sinkId : "";
+      const dev = this.sinkId ? audioDevices.find((d) => d.kind === "audiooutput" && d.deviceId === this.sinkId) : null;
+      this.destination = {maxChannelCount: dev ? dev.maxChannels : 2, channelCount: 2};
+    }
+    async setSinkId(deviceId) {
+      this.sinkId = deviceId;
+      const dev = audioDevices.find((d) => d.kind === "audiooutput" && d.deviceId === deviceId);
+      this.destination.maxChannelCount = dev ? dev.maxChannels : 2;
+      audioEvents.push({type: "sink", deviceId, maxChannels: this.destination.maxChannelCount});
+    }
+    async resume() { audioEvents.push({type: "resume"}); }
+    async close() { audioEvents.push({type: "close"}); }
+  }
+
+  const mediaDevicesMock = {
+    async getUserMedia(constraints) {
+      const id = constraints && constraints.audio && constraints.audio.deviceId && constraints.audio.deviceId.exact;
+      const dev = audioDevices.find((d) => d.kind === "audioinput" && d.deviceId === id);
+      const chCount = dev ? dev.maxChannels : 2;
+      audioEvents.push({type: "getusermedia", deviceId: id || "default", channels: chCount});
+      const track = {
+        getSettings() { return {channelCount: chCount}; },
+        stop() { audioEvents.push({type: "track-stop", deviceId: id || "default"}); }
+      };
+      return {
+        mock: "stream",
+        getTracks() { return [track]; },
+        getAudioTracks() { return [track]; }
+      };
+    },
+    async enumerateDevices() {
+      return audioDevices.map((d) => ({deviceId: d.deviceId, kind: d.kind, label: d.label}));
+    }
+  };
+
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: mediaDevicesMock
+  });
+
+  function synthesizeWingieAudio(stimulus, durationSec, soakWindowIndex) {
+    const sr = audioSampleRate;
+    const n = Math.max(4096, Math.floor(sr * durationSec));
+    const left = new Float32Array(n);
+    const right = new Float32Array(n);
+    const volL = opened ? deviceSettings.left.volume : 1.0;
+    const volR = opened ? deviceSettings.right.volume : 1.0;
+    const mixL = opened ? deviceSettings.left.mix : 0.0;
+    const mixR = opened ? deviceSettings.right.mix : 0.0;
+    const isMic = opened && deviceSettings.source === "mic";
+    const isMonoLine = opened && deviceSettings.shared.line_input_mono && !isMic;
+
+    let seed = 0x2468ace1 + soakWindowIndex * 9973 + Math.round((stimulus.freq || 0) * 17);
+    const noise = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return ((seed / 0x80000000) - 1) * 1e-5; // ~-100 dBFS thermal floor
+    };
+
+    const gain = audioFault === "clipping" ? 30.0 : (audioFault === "no-cable" ? 0.0 : 0.72);
+    const deadRight = audioFault === "dead-right";
+    const dropoutNow = audioFault === "soak-dropout" && soakWindowIndex >= 3;
+
+    for (let i = 0; i < n; i += 1) {
+      const t = i / sr;
+      let sL = noise();
+      let sR = noise();
+
+      if (audioFault === "idle-hum") {
+        const hum = 0.011 * Math.sin(2 * Math.PI * 50 * t); // ~-42 dBFS
+        sL += hum;
+        sR += hum;
+      }
+
+      if (isMic && volL > 0.05) {
+        // Real healthy room ambiance: correlated 64 Hz + 110 Hz + mic self-noise (~-63 dBFS)
+        const room = 0.00045 * Math.sin(2 * Math.PI * 64.3 * t) + 0.00028 * Math.sin(2 * Math.PI * 112.0 * t);
+        const selfL = noise() * 75;
+        const selfR = noise() * 72;
+        sL += (room + selfL) * volL;
+        sR += (room * 0.96 + selfR) * volR;
+        if (audioFault === "bad-mic-left") {
+          // Uncorrelated strong low-frequency rumble only on MIC1
+          sL += (0.005 * Math.sin(2 * Math.PI * 33 * t) + 0.004 * Math.sin(2 * Math.PI * 77 * t) + 0.003 * Math.sin(2 * Math.PI * 141 * t)) * volL;
+        }
+      } else if (stimulus.type === "sine" && audioFault !== "no-cable") {
+        const freq = stimulus.freq || 1000;
+        const amp = (stimulus.amp || 0.35) * gain;
+        const chMode = stimulus.channels || "LR";
+        let lfScale = 1.0;
+        if (freq <= 150) {
+          lfScale = audioFault === "lf-rolloff" ? 0.25 : 0.94; // -12dB fault vs -0.54dB healthy
+        }
+        const raw = Math.sin(2 * Math.PI * freq * t);
+        const dist = audioFault === "high-thd"
+          ? 0.05 * Math.sin(4 * Math.PI * freq * t) + 0.03 * Math.sin(6 * Math.PI * freq * t)
+          : 0.00002 * Math.sin(4 * Math.PI * freq * t);
+        let inL = (chMode === "L" || chMode === "LR") ? amp * lfScale * (raw + dist) : 0;
+        let inR = (chMode === "R" || chMode === "LR") ? amp * lfScale * (raw + dist) : 0;
+        if (isMonoLine || audioFault === "mono-short") {
+          const mono = 0.5 * (inL + inR);
+          inL = mono;
+          inR = mono;
+        } else {
+          // 76 dB natural stereo isolation
+          const leak = 0.00016;
+          const origL = inL;
+          inL += inR * leak;
+          inR += origL * leak;
+        }
+        sL += inL * (1 - mixL) * volL;
+        sR += inR * (1 - mixR) * volR;
+      } else if (stimulus.type === "burst" && audioFault !== "no-cable") {
+        const fL = noteHz(live.note.left);
+        const fR = noteHz(live.note.right);
+        const clipScale = Math.min(1.0, (deviceSettings.shared.pre_clip_gain / 0.2475) * (deviceSettings.shared.post_clip_gain / 0.825));
+        const env = Math.exp(-t * 1.4) * clipScale;
+        // 模拟真实 Wingie2 String 9 次谐波，其中 5 次谐波最强（复现评审 P0 #1 反例）
+        sL += 0.12 * env * (0.6 * Math.sin(2 * Math.PI * fL * t) + 0.8 * Math.sin(4 * Math.PI * fL * t) + 1.0 * Math.sin(10 * Math.PI * fL * t)) * mixL * volL;
+        sR += 0.12 * env * (0.7 * Math.sin(2 * Math.PI * fR * t) + 1.0 * Math.sin(4 * Math.PI * fR * t) + 0.5 * Math.sin(6 * Math.PI * fR * t)) * mixR * volR;
+      }
+
+      if (deadRight || dropoutNow) sR = noise();
+      left[i] = Math.max(-1, Math.min(1, sL));
+      right[i] = Math.max(-1, Math.min(1, sR));
+    }
+    return {sampleRate: sr, left, right};
+  }
+
+  const audioBenchMock = {
+    async openSession(config) {
+      if (typeof openSessionHook === "function") {
+        await openSessionHook(config);
+      }
+      audioSessionOpenCount += 1;
+      audioEvents.push({type: "session-open", ...config});
+      let currentStimulus = {type: "none"};
+      let soakWindowIdx = 0;
+      let closed = false;
+      return {
+        sampleRate: audioSampleRate,
+        async runStimulusAndCapture(stimulus, durationSec, signal) {
+          if (signal && signal.aborted) throw new Error("aborted");
+          if (closed) throw new Error("session closed");
+          audioEvents.push({type: "capture", stimulus: stimulus.type, freq: stimulus.freq || 0, channels: stimulus.channels || "-", durationSec});
+          await new Promise((r) => window.setTimeout(r, 4));
+          if (signal && signal.aborted) throw new Error("aborted");
+          return synthesizeWingieAudio(stimulus, durationSec, 0);
+        },
+        startContinuousSine(freq, amp, channels = "LR") {
+          soakWindowIdx = 0;
+          currentStimulus = {type: "sine", freq, amp, channels};
+          audioEvents.push({type: "sine-start", freq, amp, channels});
+        },
+        stopStimulus() {
+          currentStimulus = {type: "none"};
+          audioEvents.push({type: "sine-stop"});
+        },
+        async captureWindow(durationSec, signal) {
+          if (signal && signal.aborted) throw new Error("aborted");
+          if (closed) throw new Error("session closed");
+          soakWindowIdx += 1;
+          await new Promise((r) => window.setTimeout(r, 4));
+          if (signal && signal.aborted) throw new Error("aborted");
+          return synthesizeWingieAudio(currentStimulus, durationSec, soakWindowIdx);
+        },
+        async close() {
+          if (!closed) {
+            closed = true;
+            audioSessionCloseCount += 1;
+            audioEvents.push({type: "session-close"});
+          }
+        }
+      };
+    }
+  };
+
   window.__WINGIE_PROD_MOCK__ = {
     esptool: {Transport: MockTransport, ESPLoader: MockESPLoader},
     md5: mockMd5,
+    timing: {sleepScale: 0.02},
+    audioBench: audioBenchMock,
     writes,
     clearWrites() { writes.length = 0; },
     setDeviceVersion(value) { firmwareVersion = String(value); },
     setLegacyFirmware(value) { legacyFirmware = Boolean(value); },
+    setSource(value) {
+      const next = value === "mic" ? "mic" : "line";
+      if (deviceSettings.source !== next) {
+        deviceSettings.source = next;
+        counts.source_switch += 1;
+      }
+    },
+    setSettings(patch) {
+      if (patch.source) deviceSettings.source = patch.source;
+      if (patch.left) Object.assign(deviceSettings.left, patch.left);
+      if (patch.right) Object.assign(deviceSettings.right, patch.right);
+      if (patch.shared) {
+        if (patch.shared.midi) Object.assign(deviceSettings.shared.midi, patch.shared.midi);
+        const rest = {...patch.shared};
+        delete rest.midi;
+        Object.assign(deviceSettings.shared, rest);
+      }
+    },
     setCounts(values) {
       if (values.key) {
         if (values.key.left) counts.key.left = values.key.left.map(Number);
@@ -440,7 +744,6 @@
       const err = new DOMException(message, name);
       const oldController = controller;
       if (recoverable && opened) {
-        // 模拟 Web Serial 规范：可恢复帧错使当前 stream error，同时浏览器立刻重建新的 port.readable
         port.readable = new ReadableStream({start(streamController) { controller = streamController; }});
       } else {
         controller = null;
@@ -453,7 +756,6 @@
     endReadableStream() {
       const oldController = controller;
       controller = null;
-      // 保留 port.readable 为已关闭的流对象（不置空），贴近 WHATWG ReadableStream 纯 EOF 行为
       if (oldController) {
         try { oldController.close(); } catch (_) {}
       }
@@ -474,6 +776,27 @@
         return {outputs: Array.from(midiOutputs.keys()), sent: midiSent.slice()};
       }
     },
+    audio: {
+      events: audioEvents,
+      setFault(name) { audioFault = String(name || "healthy"); },
+      setSampleRate(sr) { audioSampleRate = Number(sr) || 48000; },
+      setOpenSessionHook(fn) { openSessionHook = fn || null; },
+      setBypassBenchMock(bypass) {
+        window.__WINGIE_PROD_MOCK__.audioBench = bypass ? null : audioBenchMock;
+      },
+      setAudioContext(value) {
+        window.AudioContext = value || MockAudioContext;
+        window.webkitAudioContext = value || MockAudioContext;
+      },
+      snapshot() {
+        return {
+          fault: audioFault,
+          sampleRate: audioSampleRate,
+          sessionsOpen: audioSessionOpenCount,
+          sessionsClosed: audioSessionCloseCount
+        };
+      }
+    },
     snapshot() {
       return {
         opened,
@@ -483,6 +806,7 @@
         flushNewlines,
         firmwareVersion,
         legacyFirmware,
+        settings: clone(deviceSettings),
         counts: clone(counts),
         midiRx: live.midiRx,
         note: clone(live.note),
@@ -492,96 +816,5 @@
   };
 
   window.__WINGIE_PROD_MOCK__.midi.installDevice("midi-out-1", "USB MIDI DevicePort 1");
-
-  // ---- Web Audio mock ----
-
-  const audioEvents = [];
-  const audioDevices = [
-    {deviceId: "audio-out-1", kind: "audiooutput", label: "USB Audio CODEC"},
-    {deviceId: "audio-out-default", kind: "audiooutput", label: "Default"}
-  ];
-
-  class MockAudioContext {
-    constructor() {
-      audioEvents.push({type: "create"});
-      this.currentTime = 0;
-      this.destination = {mock: "destination"};
-      this.sinkId = null;
-    }
-
-    async setSinkId(deviceId) {
-      this.sinkId = deviceId;
-      audioEvents.push({type: "sink", deviceId});
-    }
-
-    async resume() {
-      audioEvents.push({type: "resume"});
-    }
-
-    async close() {
-      audioEvents.push({type: "close"});
-    }
-
-    createOscillator() {
-      return {
-        type: "",
-        frequency: {value: 0},
-        connect() {},
-        start(time) { audioEvents.push({type: "osc-start", time}); },
-        stop(time) { audioEvents.push({type: "osc-stop", time}); }
-      };
-    }
-
-    createGain() {
-      return {
-        gain: {
-          value: 0,
-          setValueAtTime(value, time) { audioEvents.push({type: "gain-set", value, time}); },
-          linearRampToValueAtTime(value, time) { audioEvents.push({type: "gain-ramp", value, time}); },
-          exponentialRampToValueAtTime(value, time) { audioEvents.push({type: "gain-exp", value, time}); }
-        },
-        connect() {}
-      };
-    }
-
-    createStereoPanner() {
-      return {
-        pan: {value: 0},
-        connect() {}
-      };
-    }
-  }
-
-  const mediaDevicesMock = {
-    async getUserMedia() {
-      audioEvents.push({type: "getusermedia"});
-      return {
-        mock: "stream",
-        getTracks() {
-          return [{
-            stop() {
-              audioEvents.push({type: "track-stop"});
-            }
-          }];
-        }
-      };
-    },
-    async enumerateDevices() {
-      return audioDevices.map((device) => ({...device}));
-    }
-  };
-
-  Object.defineProperty(navigator, "mediaDevices", {
-    configurable: true,
-    value: mediaDevicesMock
-  });
-
-  window.__WINGIE_PROD_MOCK__.audio = {
-    events: audioEvents,
-    setAudioContext(value) {
-      window.AudioContext = value || MockAudioContext;
-      window.webkitAudioContext = value || MockAudioContext;
-    }
-  };
   window.__WINGIE_PROD_MOCK__.audio.setAudioContext(null);
 })();
