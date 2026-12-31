@@ -11,8 +11,8 @@ arduino-cli compile --fqbn esp32:esp32:esp32 --libraries Libraries \
 
 ```bash
 python3 Tools/firmware_release/build_release.py \
-  --build-dir /private/tmp/wingie2-two-source-product-build \
-  --boot-app0 /Users/mengwu/Library/Arduino15/packages/esp32/hardware/esp32/2.0.4-cn/tools/partitions/boot_app0.bin \
+  --build-dir /path/to/arduino-build-dir \
+  --boot-app0 /path/to/Arduino15/packages/esp32/hardware/esp32/2.0.4-cn/tools/partitions/boot_app0.bin \
   --version VERSION \
   --esptool-bundle /path/to/esptool-js.bundle.js \
   --md5-script /path/to/md5.min.js
