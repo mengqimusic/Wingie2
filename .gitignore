@@ -1,8 +1,6 @@
 Wingie2-svg/
 .vscode/
-.zcode/
 compile
-.worktrees/
 __pycache__/
 node_modules/
 *.py[cod]
@@ -10,4 +8,3 @@ node_modules/
 .DS_Store
 **/.DS_Store
 /Tools/latest/
-.workbuddy/

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wingie2 统一测试入口：host C++ 单元测试 + Python pytest。
-# AGENTS.md Testing Guidelines 记录了这两层的覆盖范围。
+# 覆盖 tests/host/ 纯头单元测试与 tests/dsp/、tests/tools/ Python 测试。
 set -euo pipefail
 cd "$(dirname "$0")"
 
